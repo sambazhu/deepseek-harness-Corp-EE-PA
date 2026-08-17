@@ -119,11 +119,15 @@ export interface WireDelta {
 export interface WireToolCallDelta {
   /** Disambiguates parallel tool calls; stable across a call's deltas. */
   index: number
-  /** Present on the first delta of each call only. */
+  /**
+   * Present on the first delta of each call only. Some OpenAI-compatible
+   * gateways (DashScope) repeat the field as an empty string on continuation
+   * deltas; consumers must treat an empty value as absent.
+   */
   id?: string
   type?: 'function'
   function?: {
-    /** Present on the first delta of each call only. */
+    /** Present on the first delta of each call only; empty-string repeats are absent (see `id`). */
     name?: string
     /** Argument JSON fragment (concatenate across deltas). */
     arguments?: string

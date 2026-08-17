@@ -156,8 +156,11 @@ export async function* translate(payloads: AsyncIterable<string>): AsyncGenerato
           toolBlocks.set(call.index, block)
           yield { type: 'block-start', index: block.index, blockType: 'tool-call' }
         }
-        if (call.id !== undefined) block.callId = call.id
-        if (call.function?.name !== undefined) block.name = call.function.name
+        // Continuation deltas carry explicit empty `id`/`name` strings on some
+        // OpenAI-compatible gateways (DashScope) instead of omitting the fields;
+        // only a non-empty value extends the call identity.
+        if (call.id) block.callId = call.id
+        if (call.function?.name) block.name = call.function.name
         const fragment = call.function?.arguments ?? ''
         block.text += fragment
         yield {
