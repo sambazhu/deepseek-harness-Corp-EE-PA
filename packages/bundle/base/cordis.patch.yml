@@ -404,10 +404,15 @@
     - id: web
       name: '@deepseek-ai/dsh-web'
       config:
-        searchProvider: deepseek-official
+        searchProvider: bailian
 
     - id: web-search-deepseek
       name: '@deepseek-ai/dsh-web-search-deepseek'
+      config:
+        apiKeyEnv: DEEPSEEK_API_KEY
+
+    - id: web-search-bailian
+      name: '@deepseek-ai/dsh-web-search-bailian'
       config:
         apiKeyEnv: DEEPSEEK_API_KEY
 
