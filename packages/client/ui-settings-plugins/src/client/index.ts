@@ -180,8 +180,7 @@ export function apply(ctx: ClientContext): void {
     }, WebSearchCard)
     yield ctx.slots.register({
       name: 'settings.plugin.item',
-      id: 'web-search-bailian',
-      order: 30,
+      key: BAILIAN_SEARCH_NS,
       locale: NS,
       inject: () => bailianSearch.inject(),
     }, BailianSearchCard)
