@@ -20,6 +20,7 @@ import {
 } from '@deepseek-ai/dsh-sandbox-local'
 import type { Config } from '@deepseek-ai/dsh-sandbox-local'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from '../src/profiles.ts'
+import type { BwrapHardening } from '../src/profiles.ts'
 
 const RO: SandboxPolicy = { mode: 'read-only', workspaceRoot: '/ws' }
 const WW: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: '/ws' }
@@ -103,6 +104,218 @@ describe('profile dialects', () => {
     const grant = `(subpath "${realpathSync(tmpdir())}")`
     expect(profile).toContain(grant)
     expect(profile.split(grant)).toHaveLength(2)
+  })
+})
+
+describe('hardened bwrap profile dialect', () => {
+  const hardening = (env: BwrapHardening['env']): BwrapHardening => ({
+    tenantRoot: '/tenants',
+    maskPaths: ['/root/.dsh'],
+    unshareNet: true,
+    env,
+  })
+
+  it('read-only: net unshared, env cleared to the exact pairs, tenant root and mask paths mounted before the read-only workspace re-bind', () => {
+    const env = [{ name: 'PATH', value: '/usr/bin' }, { name: 'HOME', value: '/ws' }, { name: 'USER', value: 'tenant_a' }, { name: 'TMPDIR', value: '/tmp' }]
+    expect(bwrapProfileArgs(RO, hardening(env))).toEqual([
+      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--unshare-net',
+      '--clearenv',
+      '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/ws', '--setenv', 'USER', 'tenant_a', '--setenv', 'TMPDIR', '/tmp',
+      '--tmpfs', '/tenants',
+      '--tmpfs', '/root/.dsh', '--remount-ro', '/root/.dsh',
+      '--ro-bind', '/ws', '/ws',
+      '--remount-ro', '/tenants',
+    ])
+  })
+
+  it('workspace-write: the bind comes AFTER the tenant-root tmpfs but BEFORE its remount — bwrap mkdirs the destination in the still-writable tmpfs', () => {
+    expect(bwrapProfileArgs(WW, hardening([]))).toEqual([
+      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--unshare-net',
+      '--clearenv',
+      '--tmpfs', '/tenants',
+      '--tmpfs', '/root/.dsh', '--remount-ro', '/root/.dsh',
+      '--tmpfs', '/tmp', '--bind', '/ws', '/ws',
+      '--remount-ro', '/tenants',
+    ])
+  })
+
+  it('unshareNet false drops only the network flag; empty maskPaths and env stay minimal', () => {
+    expect(bwrapProfileArgs(RO, { tenantRoot: '/tenants', maskPaths: [], unshareNet: false, env: [] })).toEqual([
+      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--clearenv',
+      '--tmpfs', '/tenants',
+      '--ro-bind', '/ws', '/ws',
+      '--remount-ro', '/tenants',
+    ])
+  })
+})
+
+describe('hardening config validation', () => {
+  // mkdtempSync paths exist and are absolute — the constructor's path checks pass.
+  const tenants = mkdtempSync(join(tmpdir(), 'dsh-hardening-'))
+  const maskable = mkdtempSync(join(tmpdir(), 'dsh-hardening-mask-'))
+
+  it('an all-default hardening object stays OFF: the un-hardened profile, byte for byte', async () => {
+    const probeBwrap = vi.fn(() => true)
+    const { sandbox } = await setup({ hardening: {} }, { platform: 'linux', probeBwrap })
+    const confined = sandbox.confine(['true'], WW)
+    expect(confined.argv).toEqual(['bwrap', ...bwrapProfileArgs(WW), '--', 'true'])
+  })
+
+  it('any configured hardening field without tenantRoot fails loud', async () => {
+    await expect(setup({ hardening: { maskPaths: [maskable] } })).rejects.toThrow('hardening requires tenantRoot')
+  })
+
+  it.each([
+    ['relative tenantRoot', { tenantRoot: 'tenants' }, /tenantRoot must be an absolute path/],
+    ['missing tenantRoot', { tenantRoot: join(tenants, 'nope') }, /tenantRoot does not exist/],
+    ['unanchored tenant pattern', { tenantRoot: tenants, tenantIdPattern: 'a+' }, /tenantIdPattern must be anchored/],
+    ['uncompilable tenant pattern', { tenantRoot: tenants, tenantIdPattern: '^[a$' }, /tenantIdPattern does not compile/],
+    ['relative mask path', { tenantRoot: tenants, maskPaths: ['root/.dsh'] }, /maskPaths entries must be absolute/],
+    ['missing mask path', { tenantRoot: tenants, maskPaths: [join(tenants, 'gone')] }, /maskPaths entries must exist/],
+    ['mask path repeating tenantRoot', { tenantRoot: tenants, maskPaths: [tenants] }, /must not repeat tenantRoot/],
+    ['invalid env name', { tenantRoot: tenants, envWhitelist: ['1BAD'] }, /env names must match/],
+    ['provider-owned env name', { tenantRoot: tenants, envWhitelist: ['HOME'] }, /provider-owned/],
+    ['duplicate whitelist entries', { tenantRoot: tenants, envWhitelist: ['PATH', 'PATH'] }, /envWhitelist entries must be unique/],
+    ['envValues overlapping the whitelist', { tenantRoot: tenants, envWhitelist: ['LANG'], envValues: { LANG: 'C' } }, /also appears in envWhitelist/],
+    ['envValues owning a provider env', { tenantRoot: tenants, envValues: { USER: 'x' } }, /provider-owned/],
+    ['multi-line scope property', { tenantRoot: tenants, systemdRun: { memoryMax: '2G\n3G' } }, /single-line/],
+  ])('rejects %s', async (_name, hardening, message) => {
+    await expect(setup({ hardening })).rejects.toThrow(message)
+  })
+})
+
+describe('hardened confine', () => {
+  const tenants = mkdtempSync(join(tmpdir(), 'dsh-hardened-confine-'))
+  const masked = mkdtempSync(join(tmpdir(), 'dsh-hardened-mask-'))
+  const wsA = join(tenants, 'tenant_a', 'workspace')
+  const RO_A: SandboxPolicy = { mode: 'read-only', workspaceRoot: wsA }
+  const WW_A: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: wsA }
+
+  it('builds the hardened workspace-write wrap: whitelisted env survives clearenv, HOME/USER derive from the policy, siblings masked', async () => {
+    const previous = process.env.DSH_UNIT_TEST_ENV
+    process.env.DSH_UNIT_TEST_ENV = 'survives'
+    try {
+      const { sandbox } = await setup({ hardening: { tenantRoot: tenants, maskPaths: [masked], envWhitelist: ['DSH_UNIT_TEST_ENV'] } }, { platform: 'linux', probeBwrap: () => true })
+      const confined = sandbox.confine(['true'], WW_A)
+      expect(confined.argv).toEqual([
+        'bwrap',
+        ...bwrapProfileArgs(WW_A, {
+          tenantRoot: tenants,
+          maskPaths: [masked],
+          unshareNet: true,
+          env: [{ name: 'DSH_UNIT_TEST_ENV', value: 'survives' }, { name: 'HOME', value: wsA }, { name: 'USER', value: 'tenant_a' }, { name: 'TMPDIR', value: '/tmp' }],
+        }),
+        '--', 'true',
+      ])
+      expect(confined.enforcement).toBe('full')
+      expect(confined.denialSignatures).toEqual(['read-only file system'])
+      // No quota configured: the plain bwrap failure rules, no scope dialect.
+      expect(confined.runnerFailureRules).toEqual([{ fatalSignatures: ['bwrap: '] }])
+    } finally {
+      if (previous === undefined) delete process.env.DSH_UNIT_TEST_ENV
+      else process.env.DSH_UNIT_TEST_ENV = previous
+    }
+  })
+
+  it('skips whitelist names the host leaves unset: no empty --setenv shadows', async () => {
+    const { sandbox } = await setup({ hardening: { tenantRoot: tenants, envWhitelist: ['DSH_UNIT_TEST_UNSET'] } }, { platform: 'linux', probeBwrap: () => true })
+    const confined = sandbox.confine(['true'], RO_A)
+    expect(confined.argv).not.toContain('DSH_UNIT_TEST_UNSET')
+    expect(confined.argv).toEqual([
+      'bwrap',
+      ...bwrapProfileArgs(RO_A, {
+        tenantRoot: tenants,
+        maskPaths: [],
+        unshareNet: true,
+        env: [{ name: 'HOME', value: wsA }, { name: 'USER', value: 'tenant_a' }, { name: 'TMPDIR', value: '/tmp' }],
+      }),
+      '--', 'true',
+    ])
+  })
+
+  it('rejects a workspace root outside the tenant root — a routing defect, not a missing runner', async () => {
+    const { sandbox } = await setup({ hardening: { tenantRoot: tenants } }, { platform: 'linux', probeBwrap: () => true })
+    expect(() => sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: '/elsewhere/ws' })).toThrow('is not a tenant directory')
+    expect(() => sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: tenants })).toThrow('is not a tenant directory')
+  })
+
+  it('rejects a tenant id failing the configured pattern', async () => {
+    const { sandbox } = await setup({ hardening: { tenantRoot: tenants } }, { platform: 'linux', probeBwrap: () => true })
+    expect(() => sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: join(tenants, 'a b', 'workspace') })).toThrow('does not match the configured pattern')
+  })
+
+  it('rejects a non-Linux effective platform before any runner work', async () => {
+    const probeBwrap = vi.fn(() => true)
+    const { sandbox } = await setup({ hardening: { tenantRoot: tenants } }, { platform: 'darwin', probeBwrap })
+    expect(() => sandbox.confine(['true'], WW_A)).toThrow('bwrap-only')
+    expect(probeBwrap).not.toHaveBeenCalled()
+  })
+
+  it('collapses the chain to bwrap and fails closed when the hardened probe fails — no Landlock fallback', async () => {
+    const probeBwrap = vi.fn(() => false)
+    const probeLandlock = vi.fn(() => 'full' as const)
+    const failing = await setup({ hardening: { tenantRoot: tenants } }, { platform: 'linux', probeBwrap, probeLandlock })
+    expect(() => failing.sandbox.confine(['true'], WW_A)).toThrow(expect.objectContaining({ code: SANDBOX_UNAVAILABLE }))
+
+    const passing = await setup({ hardening: { tenantRoot: tenants } }, { platform: 'linux', probeBwrap: () => true, probeLandlock })
+    expect(passing.sandbox.confine(['true'], WW_A).argv[0]).toBe('bwrap')
+    expect(probeLandlock).not.toHaveBeenCalled()
+  })
+
+  it('wraps in a transient scope when a ceiling is set: quiet, collected, unit named per tenant, EROFS dialect plus the scope failure rule', async () => {
+    const { sandbox } = await setup({
+      hardening: { tenantRoot: tenants, systemdRun: { memoryMax: '256M', cpuQuota: '50%', tasksMax: '64' } },
+    }, { platform: 'linux', probeBwrap: () => true })
+    const confined = sandbox.confine(['true'], WW_A)
+    expect(confined.argv.slice(0, 10)).toEqual([
+      'systemd-run', '--quiet', '--scope', '--collect',
+      '--property', 'MemoryMax=256M', '--property', 'CPUQuota=50%', '--property', 'TasksMax=64',
+    ])
+    expect(confined.argv[10]).toBe('--unit')
+    expect(confined.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
+    expect(confined.argv[12]).toBe('bwrap')
+    expect(confined.runnerFailureRules).toEqual([
+      { fatalSignatures: ['bwrap: '] },
+      { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
+    ])
+    // Concurrent scopes never collide on a unit name.
+    const second = sandbox.confine(['true'], RO_A)
+    expect(second.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-2$`))
+  })
+
+  it('adds --user and only the set ceilings to the scope prefix', async () => {
+    const { sandbox } = await setup({
+      hardening: { tenantRoot: tenants, systemdRun: { user: true, tasksMax: '512' } },
+    }, { platform: 'linux', probeBwrap: () => true })
+    const confined = sandbox.confine(['true'], WW_A)
+    expect(confined.argv.slice(0, 6)).toEqual(['systemd-run', '--quiet', '--scope', '--collect', '--user', '--property'])
+    expect(confined.argv[6]).toBe('TasksMax=512')
+    expect(confined.argv[8]).toMatch(/^dsh-bwrap-tenant_a-/)
+    expect(confined.argv[9]).toBe('bwrap')
+  })
+
+  it('composes with runnerCommand: the operator runner under the scope prefix, hardened profile, merged failure dialects', async () => {
+    const probeBwrap = vi.fn(() => true)
+    const { sandbox } = await setup({
+      runnerCommand: ['fake-runner'],
+      runnerFailureSignatures: ['fake-runner: refused'],
+      hardening: { tenantRoot: tenants, systemdRun: { tasksMax: '8' } },
+    }, { platform: 'linux', probeBwrap })
+    const confined = sandbox.confine(['true'], WW_A)
+    expect(confined.argv.slice(0, 6)).toEqual(['systemd-run', '--quiet', '--scope', '--collect', '--property', 'TasksMax=8'])
+    expect(confined.argv[8]).toBe('fake-runner')
+    expect(confined.argv).toContain('--unshare-net')
+    expect(confined.argv).toContain('--clearenv')
+    expect(confined.argv.slice(-2)).toEqual(['--', 'true'])
+    expect(confined.enforcement).toBe('full')
+    expect(confined.runnerFailureRules).toEqual([
+      { fatalSignatures: ['fake-runner: refused'] },
+      { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
+    ])
+    expect(probeBwrap).not.toHaveBeenCalled()
   })
 })
 

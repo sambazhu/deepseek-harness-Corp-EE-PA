@@ -9,16 +9,75 @@ import { writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 
 /**
+ * One hardened environment injection, resolved by the provider (host value or
+ * fixed pair) before the profile is built — the profile builder stays a pure
+ * function of its arguments.
+ */
+export interface BwrapHardeningEnv {
+  /** Environment variable name (a validated `^[A-Za-z_][A-Za-z0-9_]*$` identifier). */
+  name: string
+  /** The exact value injected with `--setenv`. */
+  value: string
+}
+
+/**
+ * Deployment hardening for the bwrap rung, resolved and validated by the
+ * provider: the per-tenant root whose siblings are masked, extra masked host
+ * paths, network-namespace unsharing, and the exact `--setenv` pairs that
+ * survive `--clearenv`.
+ */
+export interface BwrapHardening {
+  /** Parent of every per-tenant workspace root; masked by an empty read-only tmpfs with only the caller's own workspace re-bound. */
+  tenantRoot: string
+  /** Extra host paths masked the same read-only-tmpfs way (e.g. the harness home holding settings, credentials, and sessions). */
+  maskPaths: readonly string[]
+  /** Whether `--unshare-net` removes the network namespace: no loopback, no DNS, no abstract unix sockets. */
+  unshareNet: boolean
+  /**
+   * Every `--setenv` pair appended after `--clearenv`, in injection order
+   * (later pairs win in bwrap; the provider rejects duplicate names).
+   */
+  env: readonly BwrapHardeningEnv[]
+}
+
+/**
  * Build the bwrap profile arguments for one file-effect policy.
  * @param policy - file-effect policy to express as bwrap mounts.
+ * @param hardening - resolved deployment hardening; absent builds the un-hardened profile.
  * @returns profile arguments before the trailing separator and command argv.
  */
-export function bwrapProfileArgs(policy: SandboxPolicy): string[] {
+export function bwrapProfileArgs(policy: SandboxPolicy, hardening?: BwrapHardening): string[] {
   const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent']
+  if (hardening === undefined) {
+    if (policy.mode === 'workspace-write') {
+      args.push('--tmpfs', '/tmp')
+      args.push('--bind', policy.workspaceRoot, policy.workspaceRoot)
+    }
+    return args
+  }
+  if (hardening.unshareNet) args.push('--unshare-net')
+  // --clearenv must precede every --setenv: the pairs below are the whole
+  // surviving environment, nothing leaks around them.
+  args.push('--clearenv')
+  for (const { name, value } of hardening.env) {
+    args.push('--setenv', name, value)
+  }
+  args.push('--tmpfs', hardening.tenantRoot)
+  for (const path of hardening.maskPaths) {
+    args.push('--tmpfs', path, '--remount-ro', path)
+  }
   if (policy.mode === 'workspace-write') {
     args.push('--tmpfs', '/tmp')
     args.push('--bind', policy.workspaceRoot, policy.workspaceRoot)
+  } else {
+    args.push('--ro-bind', policy.workspaceRoot, policy.workspaceRoot)
   }
+  // The tenant-root remount comes AFTER the workspace re-bind: bwrap mkdirs
+  // the bind destination inside the still-writable tmpfs, and the remount
+  // leaves the workspace submount's own flags untouched. With the remount
+  // first the profile dies with "Can't mkdir parents ... Read-only file
+  // system" and every confinement fails.
+  args.push('--remount-ro', hardening.tenantRoot)
   return args
 }
 

@@ -12,6 +12,8 @@
 
 Seatbelt profile 默认允许，但带 `(deny file-write*)` 和写入 allow-list，因此恰好约束相应模式承诺的文件操作：`read-only` 只授予 `/dev/null` 字面路径；`workspace-write` 另加工作区根目录、`/tmp` 和逐用户 darwin 临时目录（`os.tmpdir()`，即平台供 mkstemp 家族工具使用的真实临时区域）。每个根目录都经过规范化，因为 Seatbelt 匹配解析后的路径（`/tmp` 就是 `/private/tmp`）。Apple 将 `sandbox-exec` CLI（命令行界面）标为 deprecated，但所有 macOS 系统仍会提供它；若情况发生变化，功能探测会使执行被拒绝。
 
+部署加固（Linux，通过 `hardening.tenantRoot` 显式开启）为多租户宿主扩展 bwrap 档。开启后，每次包装都会共享网络命名空间，除非配置 `unshareNet: false`——没有回环、DNS 或抽象 unix socket，沙箱因此无法访问宿主自身的服务；环境被清理为从提供方进程复制的 `envWhitelist` 名称、`envValues` 固定键值，以及提供方自有的 `HOME`（工作区根目录）、`USER`（租户 id）和 `TMPDIR`（`/tmp`）；租户根目录与每个 `maskPaths` 条目都被空只读 tmpfs 掩码——兄弟租户不可见。租户 id 是租户根目录与策略工作区根目录之间的第一个路径段，必须匹配 `tenantIdPattern`；工作区不在租户根目录之下时，该调用作为路由缺陷失败。`systemdRun` 资源上限把 bwrap 包进名为 `dsh-bwrap-<tenant>-…` 的临时 `systemd-run --scope`，并在包装规则中追加该 scope 的失败方言；期限仍由各 executor 负责。加固态下链条只剩 bwrap——Landlock 无法表达这些保证——且 bwrap 探针运行完整的生产前缀，因此无法启动加固 profile 的宿主会在选择阶段被拒绝执行。配置任何其他加固字段而不提供 `tenantRoot` 会在构造期失败。
+
 Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，但为每个活跃的会话/工作区对分配一个随机私有临时目录，以及不同的 SID 和可撤销 ACE。因此，共享工作区的会话会共享预期的写权限，却不会继承彼此的临时目录权限。新的提供方总会选择新的临时路径和 SID，因此崩溃残留既无法阻止恢复的会话，也无法向其授权；runner 会为无 agent（智能体）的调用提供同样的逐调用隔离。如果工作区等于或包含平台临时根目录，调用会在任何 ACL 改动发生前失败，因为否则其可继承的工作区 ACE 会延伸到每个私有临时子目录。
 
 [`@deepseek-ai/node-addon-landlock-run`](https://www.npmjs.com/package/@deepseek-ai/node-addon-landlock-run) 提供平台 launcher、功能探测和 CLI 参数词汇。该提供方只负责模式到授权的映射与 runner 选择。把路径解析和探测解析保留在带版本的 binary 中，可防止约定漂移。
@@ -38,3 +40,4 @@ Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，但
 - **Seatbelt 依赖已弃用的 `sandbox-exec`**：macOS 仍会提供它，但若 Apple 移除该私有策略引擎，该提供方无法替换或探测。
 - **runner 选择在提供方生命周期内缓存**：安装、移除或修复 runner 后，必须重载插件才能改变选择。
 - **`runnerCommand` 是操作方断言**：配置的自定义 runner 会跳过功能探测，并假定它诚实实现与 bwrap 兼容的 profile；如果它本身是 Bash 脚本，其解释器启动发生在该脚本施加约束之前。
+- **加固只约束被包装的命令**：settings、storages 与凭据仍是进程级的，harness 自身运行在沙箱之外；租户边界约束的是被包装命令可触达的范围，而技能由工具消费方在宿主侧读取，无需挂进沙箱。
