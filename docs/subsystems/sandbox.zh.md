@@ -155,6 +155,16 @@ interface ConfinedArgv {
 
 提供方选择、探测、缓存和后端特定的强制执行报告归[本地提供方](../../packages/sandbox/sandbox-local/README.md)所有。
 
+## 部署加固（提供方层面）
+
+`SandboxMode` 仅声明文件效果，且该词汇表保持封闭：网络、环境与资源上限是部署事实，而非逐调用策略。当一台宿主以单个 harness 进程服务多个租户时，这些维度仍然必需，而已落地的答案是[本地提供方](../../packages/sandbox/sandbox-local/README.md)上可选的 `hardening` 配置段——以 `tenantRoot` 为开关，扩展 bwrap 档位，不触碰 seam，也不影响任何消费方。
+
+加固把每次约束变成一个按租户划分的隔离单元：租户根目录与每个配置的掩码路径（例如存放 settings、credentials 和 sessions 的 harness home）变成空的只读 tmpfs 挂载，只回绑调用者自己的 workspace——兄弟租户因此不可见，而不只是不可写；`--unshare-net` 移除整个网络命名空间——没有回环、DNS 或抽象 unix socket，受约束命令无法触达宿主自身的服务；`--clearenv` 加显式白名单替换整个环境，`HOME`、`USER` 和 `TMPDIR` 由提供方持有；可选的 `systemd-run` 上限把 bwrap 包进按租户命名的瞬时 scope。workspace 回绑先于租户根目录的 remount，因为 bwrap 会在仍可写的 tmpfs 内创建绑定目标——挂载顺序是 profile 契约的一部分。
+
+加固之下 fail-closed 语义更加严格：Linux 链收敛为仅 bwrap（Landlock 表达不了网络、环境或掩码保证），选择探针运行含 systemd scope 在内的完整生产前缀，scope 启动失败加入包装结果的 runner 失败方言。workspace 位于租户根目录之外，或租户 id 不匹配 `tenantIdPattern`，是 `confine()` 处上报的路由缺陷，而非沙箱不可用。
+
+[加固决策](../../.agents/notes/implemented/feature/2026-08-19-sandbox-tenant-hardening.md)记录了完整理由；提供方 README 记录运维配置与限制。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

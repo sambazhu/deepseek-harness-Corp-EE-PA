@@ -155,6 +155,16 @@ The [local provider](../../packages/sandbox/sandbox-local/README.md) owns operat
 
 Provider selection, probing, caching, and backend-specific enforcement reports belong to the [local provider](../../packages/sandbox/sandbox-local/README.md).
 
+## Deployment hardening (provider-level)
+
+`SandboxMode` claims file effects only, and that vocabulary stays closed: network, environment, and resource ceilings are deployment facts, not per-call policy. A host serving multiple tenants from one harness process still needs those dimensions, and the shipped answer is an opt-in `hardening` section on the [local provider](../../packages/sandbox/sandbox-local/README.md) — keyed by `tenantRoot`, extending the bwrap rung without touching the seam or any consumer.
+
+Hardening turns each confinement into a per-tenant cell: the tenant root and each configured mask path (e.g. the harness home holding settings, credentials, and sessions) become empty read-only tmpfs mounts with only the caller's own workspace re-bound, so sibling tenants are invisible rather than merely unwritable; `--unshare-net` removes the whole network namespace — no loopback, DNS, or abstract unix sockets, so a confined command cannot reach the host's own services; `--clearenv` plus an explicit whitelist replaces the environment, with the provider owning `HOME`, `USER`, and `TMPDIR`; and optional `systemd-run` ceilings wrap bwrap in a per-tenant transient scope. The workspace re-bind precedes the tenant-root remount because bwrap creates bind destinations inside the still-writable tmpfs — the mount order is part of the profile's contract.
+
+Fail-closed semantics sharpen under hardening: the Linux chain collapses to bwrap alone (Landlock cannot express the network, environment, or masking guarantees), the selection probe runs the full production prefix including the systemd scope, and scope-start failures join the wrap's runner-failure dialect. A workspace outside the tenant root, or a tenant id failing `tenantIdPattern`, is a routing defect reported at `confine()`, not sandbox unavailability.
+
+The [hardening decision](../../.agents/notes/implemented/feature/2026-08-19-sandbox-tenant-hardening.md) owns the rationale; the provider README owns operator configuration and limits.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
