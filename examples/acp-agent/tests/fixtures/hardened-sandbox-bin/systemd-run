@@ -1,0 +1,7 @@
+#!/bin/sh
+# Snapshot fake for the hardened bwrap rung: the transient scope refuses to
+# start, speaking the calibrated systemd-run dialect the provider appends to
+# the wrap's runner-failure rules while a quota ceiling is configured. Args
+# are ignored — the scope never reaches the runner it wraps.
+echo 'systemd-run: failed to start transient unit dsh-bwrap-snapshot.scope: Connection refused' >&2
+exit 1

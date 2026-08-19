@@ -60,6 +60,10 @@ const LSP_CONFIG = fileURLToPath(new URL('./lsp.cordis.yml', import.meta.url))
 const WEB_CONFIG = fileURLToPath(new URL('../web.cordis.yml', import.meta.url))
 const FS_SEARCH_CONFIG = fileURLToPath(new URL('./fs-search.cordis.yml', import.meta.url))
 const PARTIAL_LANDLOCK_CONFIG = fileURLToPath(new URL('../partial-landlock.cordis.yml', import.meta.url))
+const HARDENED_SANDBOX_CONFIG = fileURLToPath(new URL('../hardened-sandbox-runner-failure.cordis.yml', import.meta.url))
+// The PATH shadow that makes the hardened wrap's `systemd-run` prefix resolve
+// to the fixture scope runner refusing to start.
+const HARDENED_SANDBOX_BIN = fileURLToPath(new URL('./fixtures/hardened-sandbox-bin', import.meta.url))
 const PWSH_CONFIG = fileURLToPath(new URL('./pwsh.cordis.yml', import.meta.url))
 const BACKGROUND_TASK_ADMISSION_CONFIG = fileURLToPath(
   new URL('../background-job-admission.cordis.yml', import.meta.url),
@@ -277,6 +281,26 @@ const SCENARIOS: Scenario[] = [
       DSH_PERMISSION_MODE: 'read-only',
       DSH_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
     },
+    posixOnly: true,
+  },
+  // The REAL provider with deployment hardening composed: a quota-carrying
+  // systemd-run scope whose PATH-shadowed fixture runner refuses to start.
+  // Pins the hardened wrap's model-visible runner-failure dialect — the
+  // foreground SANDBOX_UNAVAILABLE detail and the background sandbox marker —
+  // through the assembled app. The session cwd is one tenant directory under
+  // the home tenant root the overlay configures.
+  {
+    name: 'hardened-sandbox-runner-failure',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'sandbox',
+    configPath: HARDENED_SANDBOX_CONFIG,
+    env: {
+      DSH_PERMISSION_MODE: 'read-only',
+      DSH_SNAPSHOT_TENANT_ROOT: homedir(),
+      PATH: `${HARDENED_SANDBOX_BIN}:${process.env.PATH ?? ''}`,
+    },
+    workspaceParent: homedir(),
     posixOnly: true,
   },
   { name: 'todo-write', hasModelTurn: true, recorded: true },

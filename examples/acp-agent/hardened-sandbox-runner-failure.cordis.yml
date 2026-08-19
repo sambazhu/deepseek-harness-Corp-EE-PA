@@ -1,0 +1,16 @@
+# Live counterpart for the hardened-sandbox snapshot overlay. The provider
+# runs with deployment hardening over a per-tenant root; boot requires
+# DSH_SNAPSHOT_TENANT_ROOT (an existing directory whose first-level children
+# are tenant ids). Authored scenarios are skipped in record mode.
+- id: base
+  name: '@deepseek-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - id: sandbox
+        name: '@deepseek-ai/dsh-sandbox-local'
+        config:
+          hardening:
+            tenantRoot: !!js process.env.DSH_SNAPSHOT_TENANT_ROOT
+            systemdRun:
+              memoryMax: 256M
