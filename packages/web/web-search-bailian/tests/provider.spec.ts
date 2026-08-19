@@ -303,10 +303,9 @@ describe('BailianSearchProvider error handling', () => {
       headers: { 'content-type': 'application/json' },
     })))
     await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({
-        code: 'WEB_PROVIDER_ERROR',
-        message: expect.stringContaining('response parsing failed'),
-      }))
+      .rejects.toThrow('response parsing failed')
+    await expect(searchProvider(options).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
   })
 
   it('maps an aborted body read on a successful response to WEB_ABORTED', async () => {

@@ -244,7 +244,7 @@ describe('web-search-bailian credential and endpoint resolution', () => {
       delete process.env.BAILIAN_SEARCH_BASE_URL
       await ctx.web.search({ query: 'q' })
       expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(`${bailianPlugin.BAILIAN_DEFAULT_BASE_URL}/generation`)
-      const body = JSON.parse(((fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body) as string)
+      const body: unknown = JSON.parse(((fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body) as string)
       expect(body).toMatchObject({
         model: bailianPlugin.BAILIAN_DEFAULT_MODEL,
         parameters: {
