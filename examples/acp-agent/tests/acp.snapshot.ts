@@ -78,6 +78,7 @@ const HARDENED_SANDBOX_CONFIG = fileURLToPath(new URL('../hardened-sandbox-runne
 // The PATH shadow that makes the hardened wrap's `systemd-run` prefix resolve
 // to the fixture scope runner refusing to start.
 const HARDENED_SANDBOX_BIN = fileURLToPath(new URL('./fixtures/hardened-sandbox-bin', import.meta.url))
+const HARDENED_SANDBOX_PLATFORM_PRELOAD = new URL('./fixtures/hardened-sandbox-force-linux.mjs', import.meta.url).href
 const PWSH_CONFIG = fileURLToPath(new URL('./pwsh.cordis.yml', import.meta.url))
 const PERSISTENT_PWSH_CONFIG = fileURLToPath(new URL('./persistent-pwsh.cordis.yml', import.meta.url))
 const BACKGROUND_TASK_ADMISSION_CONFIG = fileURLToPath(
@@ -351,6 +352,7 @@ const SCENARIOS: Scenario[] = [
     env: {
       DSH_PERMISSION_MODE: 'read-only',
       DSH_SNAPSHOT_TENANT_ROOT: homedir(),
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${HARDENED_SANDBOX_PLATFORM_PRELOAD}`].filter(Boolean).join(' '),
       PATH: `${HARDENED_SANDBOX_BIN}:${process.env.PATH ?? ''}`,
     },
     workspaceParent: homedir(),
