@@ -65,7 +65,7 @@ workspace 回绑位于 `--tmpfs <tenantRoot>` 之后、`--remount-ro <tenantRoot
 
 ## Testing
 
-单元测试钉住精确的加固 argv（含掩码/回绑/remount 顺序）、校验矩阵（不可编译模式、相对或缺失路径、提供方持有的环境名、重叠环境集、多行配额）、锚点字段开关、租户路由错误、非 Linux 拒绝、收敛链的 fail-closed 判定、以及带唯一单元计数器的 systemd 前缀组合。真实 bwrap e2e 证明兄弟租户不可见且宿主文件完好、对活跃监听者的回环不可达（带未约束对照组）、环境金丝雀（宿主秘密缺席、白名单名称保留、`HOME`/`USER` 租户身份）、掩码路径为空、workspace-write 内外行为、以及 cgroup scope 名称。[`examples/acp-agent`](../../../../examples/acp-agent/README.md) 的 `hardened-sandbox-runner-failure` 快照以真实加固提供方启动组装后的应用，配额 scope 的 PATH 遮蔽 fixture runner 拒绝启动，钉住模型可见的前台 `SANDBOX_UNAVAILABLE` 详情与后台沙箱标记。Phase A 的部署自检（`/data/dsh/scripts`）在目标宿主上通过独立包装器运行同一 profile。
+单元测试钉住精确的加固 argv（含掩码/回绑/remount 顺序）、校验矩阵（不可编译模式、相对或缺失路径、提供方持有的环境名、重叠环境集、多行配额）、锚点字段开关、租户路由错误、非 Linux 拒绝、收敛链的 fail-closed 判定、以及带唯一单元计数器的 systemd 前缀组合。真实 bwrap e2e 证明兄弟租户不可见且宿主文件完好、对活跃监听者的回环不可达（带未约束对照组）、环境金丝雀（宿主秘密缺席、白名单名称保留、`HOME`/`USER` 租户身份）、掩码路径为空、workspace-write 内外行为、以及 cgroup scope 名称。[`examples/acp-agent`](../../../../examples/acp-agent/README.md) 的 `hardened-sandbox-runner-failure` 快照以真实加固提供方启动组装后的应用，配额 scope 的 PATH 遮蔽 fixture runner 拒绝启动，钉住模型可见的前台 `SANDBOX_UNAVAILABLE` 详情与后台沙箱标记。仅对子进程生效的平台预加载提供 bwrap 加固要求的 Linux 身份，使同一夹具可在 macOS 和 Linux 上重放。Phase A 的部署自检（`/data/dsh/scripts`）在目标宿主上通过独立包装器运行同一 profile。
 
 ## Related
 
