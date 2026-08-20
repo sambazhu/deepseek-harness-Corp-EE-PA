@@ -11,6 +11,11 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchTitle' | 'webSearchDescription'
   | 'webSearchApiKey' | 'webSearchApiKeyHint' | 'webSearchApiKeySet' | 'webSearchApiKeyUnset'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint' | 'webSearchMaxUses' | 'webSearchMaxUsesHint'
+  | 'bailianSearchTitle' | 'bailianSearchDescription'
+  | 'bailianSearchApiKey' | 'bailianSearchApiKeyHint' | 'bailianSearchApiKeySet' | 'bailianSearchApiKeyUnset'
+  | 'bailianSearchBaseUrl' | 'bailianSearchBaseUrlHint' | 'bailianSearchModel' | 'bailianSearchModelHint'
+  | 'bailianSearchMaxOutputTokens' | 'bailianSearchMaxOutputTokensHint'
+  | 'bailianSearchStrategy' | 'bailianSearchStrategyHint'
 
 /** English copy. */
 export const en: Record<PluginsSettingsLocaleKey, string> = {
@@ -51,6 +56,20 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: 'Leave blank to use the provider default.',
   webSearchMaxUses: 'Max searches per request',
   webSearchMaxUsesHint: 'How many times one request may search before it must answer.',
+  bailianSearchTitle: 'Bailian web search',
+  bailianSearchDescription: 'The Aliyun Bailian (DashScope) search provider.',
+  bailianSearchApiKey: 'API key',
+  bailianSearchApiKeyHint: 'Stored outside the settings file. Leave blank to keep the current key.',
+  bailianSearchApiKeySet: 'A key is configured.',
+  bailianSearchApiKeyUnset: 'No key is configured; search is unavailable until one is.',
+  bailianSearchBaseUrl: 'Endpoint',
+  bailianSearchBaseUrlHint: 'Leave blank to use the provider default.',
+  bailianSearchModel: 'Model',
+  bailianSearchModelHint: 'Leave blank to use the provider default.',
+  bailianSearchMaxOutputTokens: 'Max output tokens',
+  bailianSearchMaxOutputTokensHint: 'Upper bound on generated tokens for one search request.',
+  bailianSearchStrategy: 'Search strategy',
+  bailianSearchStrategyHint: 'turbo (default, balanced), max (thorough, slower), or agent (multi-round).',
 }
 
 /** Simplified Chinese copy. */
@@ -92,4 +111,18 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: '留空则使用提供方默认地址。',
   webSearchMaxUses: '单次请求最多搜索次数',
   webSearchMaxUsesHint: '一次请求在必须作答前最多可以搜索多少次。',
+  bailianSearchTitle: '百炼网页搜索',
+  bailianSearchDescription: '阿里云百炼（DashScope）搜索提供方。',
+  bailianSearchApiKey: 'API Key',
+  bailianSearchApiKeyHint: '不写入设置文件。留空表示保持当前密钥。',
+  bailianSearchApiKeySet: '已配置密钥。',
+  bailianSearchApiKeyUnset: '未配置密钥；配置之前搜索不可用。',
+  bailianSearchBaseUrl: '接口地址',
+  bailianSearchBaseUrlHint: '留空则使用提供方默认地址。',
+  bailianSearchModel: '模型',
+  bailianSearchModelHint: '留空则使用提供方默认模型。',
+  bailianSearchMaxOutputTokens: '最大输出 Token 数',
+  bailianSearchMaxOutputTokensHint: '单次搜索请求生成内容的上限。',
+  bailianSearchStrategy: '搜索策略',
+  bailianSearchStrategyHint: 'turbo（默认，均衡）、max（全面，较慢）或 agent（多轮检索）。',
 }

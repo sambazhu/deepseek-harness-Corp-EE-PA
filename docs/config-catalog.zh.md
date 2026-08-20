@@ -3141,6 +3141,35 @@ export interface Config {
 
 来源：[`packages/web/web-fetch-http/src/index.ts:34`](../packages/web/web-fetch-http/src/index.ts)
 
+<a id="deepseek-aidsh-web-search-bailian"></a>
+
+## `@deepseek-ai/dsh-web-search-bailian`
+
+需要：`web`
+
+```ts config-catalog
+/** Plugin config (all optional — `apply` fills env-var and constant defaults). */
+export interface Config {
+  /** Literal DashScope API key; prefer {@link apiKeyEnv} so no secret enters configuration files. */
+  apiKey?: string
+  /** Credential reference resolved for each search; defaults to {@link DEFAULT_API_KEY_ENV}. */
+  apiKeyEnv?: string
+  /** DashScope native text-generation endpoint base; `/generation` is appended. */
+  baseURL?: string
+  /** Bailian model name. Defaults to `deepseek-v4-flash-0731`. */
+  model?: string
+  /** Upper bound on generated tokens for the Generation request. Defaults to 2048. */
+  maxOutputTokens?: number
+  /** Search strategy (`turbo` default, `max`, or `agent`). */
+  searchStrategy?: BailianSearchStrategy
+}
+
+/** Search strategies the Model Studio doc defines. */
+export type BailianSearchStrategy = 'turbo' | 'max' | 'agent'
+```
+
+来源：[`packages/web/web-search-bailian/src/index.ts:60`](../packages/web/web-search-bailian/src/index.ts)
+
 <a id="deepseek-aidsh-web-search-deepseek"></a>
 
 ## `@deepseek-ai/dsh-web-search-deepseek`
