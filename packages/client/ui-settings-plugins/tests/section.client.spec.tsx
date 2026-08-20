@@ -19,11 +19,14 @@ import { PluginsSettingsSection } from '../src/client/PluginsSettingsSection.tsx
 import type { PluginsSettingsSectionProps, PluginsSettingsTabEntry } from '../src/client/PluginsSettingsSection.tsx'
 import { WebSearchCard } from '../src/client/WebSearchCard.tsx'
 import type { WebSearchCardProps } from '../src/client/WebSearchCard.tsx'
+import { BailianSearchCard } from '../src/client/BailianSearchCard.tsx'
+import type { BailianSearchCardProps } from '../src/client/BailianSearchCard.tsx'
 import type { AgentLoopCardState } from '../src/client/agent-loop-card-controller.ts'
 import type { BashCardState } from '../src/client/bash-card-controller.ts'
 import type { CardFieldState, CardShell } from '../src/client/card-form.ts'
 import type { ConfigurablePluginsTabState } from '../src/client/tab-store.ts'
 import type { WebSearchCardState } from '../src/client/web-search-card-controller.ts'
+import type { BailianSearchCardState } from '../src/client/bailian-search-card-controller.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -415,5 +418,89 @@ describe('WebSearchCard', () => {
       ['maxUses', '4'],
     ])
     expect(actions.resetField.mock.calls).toEqual([['baseURL'], ['maxUses']])
+  })
+})
+
+describe('BailianSearchCard', () => {
+  function renderBailianSearch(state: Partial<BailianSearchCardState> = {}) {
+    const store = createSnapshotStore<BailianSearchCardState>({
+      ...settled,
+      baseURL: field(''),
+      model: field('qwen3-max'),
+      maxOutputTokens: field('4096'),
+      searchStrategy: field('turbo'),
+      apiKey: field(''),
+      apiKeyConfigured: false,
+      apiKeyWritable: true,
+      ...state,
+    })
+    const actions = cardActions()
+    const props = {
+      ...actions,
+      t,
+      useBailianSearchCard: bindSnapshotSelector(store),
+    } as unknown as BailianSearchCardProps
+    render(<BailianSearchCard {...props} />)
+    return actions
+  }
+
+  it('reports whether a key is configured without showing one', () => {
+    renderBailianSearch({ apiKeyConfigured: true })
+    fireEvent.click(screen.getByText(en.bailianSearchTitle))
+
+    expect(screen.getByText(en.bailianSearchApiKeySet)).toBeTruthy()
+    expect(screen.getByLabelText(en.bailianSearchApiKey)).toHaveProperty('type', 'password')
+  })
+
+  it('keeps the key control separate from settings writability', () => {
+    const actions = renderBailianSearch({ writable: false })
+    fireEvent.click(screen.getByText(en.bailianSearchTitle))
+
+    const key = screen.getByLabelText(en.bailianSearchApiKey)
+    expect(key).toHaveProperty('disabled', false)
+    expect(screen.getByLabelText(en.bailianSearchBaseUrl)).toHaveProperty('disabled', true)
+    expect(screen.getByLabelText(en.bailianSearchModel)).toHaveProperty('disabled', true)
+
+    fireEvent.change(key, { target: { value: 'ds-secret' } })
+    expect(actions.edit).toHaveBeenCalledWith('apiKey', 'ds-secret')
+  })
+
+  it('disables only a credential reference that is not writable', () => {
+    renderBailianSearch({ apiKeyConfigured: true, apiKeyWritable: false })
+    fireEvent.click(screen.getByText(en.bailianSearchTitle))
+
+    expect(screen.getByLabelText(en.bailianSearchApiKey)).toHaveProperty('disabled', true)
+    expect(screen.getByLabelText(en.bailianSearchBaseUrl)).toHaveProperty('disabled', false)
+  })
+
+  it('stages every provider field and reset', () => {
+    const actions = renderBailianSearch({
+      baseURL: field('https://dashscope.test/v1', { overridden: true }),
+      model: field('qwen3-max', { overridden: true }),
+      maxOutputTokens: field('4096', { overridden: true }),
+      searchStrategy: field('turbo', { overridden: true }),
+    })
+    fireEvent.click(screen.getByText(en.bailianSearchTitle))
+
+    fireEvent.change(screen.getByLabelText(en.bailianSearchBaseUrl), { target: { value: 'https://other.test' } })
+    fireEvent.change(screen.getByLabelText(en.bailianSearchModel), { target: { value: 'qwen-plus' } })
+    fireEvent.change(screen.getByLabelText(en.bailianSearchMaxOutputTokens), { target: { value: '2048' } })
+    fireEvent.change(screen.getByLabelText(en.bailianSearchStrategy), { target: { value: 'max' } })
+    const resets = screen.getAllByRole('button', { name: en.reset })
+    expect(resets).toHaveLength(4)
+    for (const reset of resets) fireEvent.click(reset)
+
+    expect(actions.edit.mock.calls).toEqual([
+      ['baseURL', 'https://other.test'],
+      ['model', 'qwen-plus'],
+      ['maxOutputTokens', '2048'],
+      ['searchStrategy', 'max'],
+    ])
+    expect(actions.resetField.mock.calls).toEqual([
+      ['baseURL'],
+      ['model'],
+      ['maxOutputTokens'],
+      ['searchStrategy'],
+    ])
   })
 })

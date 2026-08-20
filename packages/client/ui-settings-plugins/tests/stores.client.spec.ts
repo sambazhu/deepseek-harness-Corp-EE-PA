@@ -13,6 +13,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { ConfigurablePluginsTabController } from '../src/client/tab-store.ts'
 import { WebSearchCardController, type WebSearchSettings } from '../src/client/web-search-card-controller.ts'
+import { BailianSearchCardController, type BailianSearchSettings } from '../src/client/bailian-search-card-controller.ts'
 
 /** Make the stub behave like a Host that accepts every write. */
 function acceptWrites<T>(host: StubSettingsScope<T>): void {
@@ -539,6 +540,183 @@ describe('WebSearchCardController', () => {
     await vi.waitFor(() => { expect(host.set).toHaveBeenCalledTimes(2) })
 
     expect(host.set.mock.calls).toEqual([['baseURL', 'https://other.test'], ['maxUses', 3]])
+    expect(credentials.set).not.toHaveBeenCalled()
+  })
+})
+
+describe('BailianSearchCardController', () => {
+  it('reads the credential state and provider fields', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(true)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    const state = () => controller.inject().hooks.bailianSearchCard.getSnapshot()
+    await vi.waitFor(() => { expect(credentials.describe).toHaveBeenCalled() })
+
+    host.publish({
+      status: 'ready',
+      writable: true,
+      value: {
+        baseURL: 'https://dashscope.test/v1',
+        model: 'qwen3-max',
+        maxOutputTokens: 4096,
+        searchStrategy: 'turbo',
+      },
+      user: {},
+    })
+    await vi.waitFor(() => { expect(state().apiKeyConfigured).toBe(true) })
+
+    expect(state()).toMatchObject({
+      baseURL: { text: 'https://dashscope.test/v1', overridden: false },
+      model: { text: 'qwen3-max', overridden: false },
+      maxOutputTokens: { text: '4096', overridden: false },
+      searchStrategy: { text: 'turbo', overridden: false },
+      apiKey: { text: '', overridden: false },
+    })
+  })
+
+  it('writes the staged key through the credentials domain', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(false)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+    const face = controller.inject()
+
+    face.edit('apiKey', ' ds-secret ')
+    expect(face.hooks.bailianSearchCard.getSnapshot().dirty).toBe(true)
+    expect(credentials.set).not.toHaveBeenCalled()
+
+    credentials.describe.mockImplementation(() => Promise.resolve({
+      rpcId: 'c-1' as never,
+      result: { ok: true as const, value: { credentials: { DEEPSEEK_API_KEY: { configured: true, writable: true } } } },
+    }))
+    face.save()
+    await vi.waitFor(() => { expect(credentials.set).toHaveBeenCalled() })
+
+    expect(credentials.set).toHaveBeenCalledWith({ ref: 'DEEPSEEK_API_KEY', value: 'ds-secret' })
+    expect(host.set).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(face.hooks.bailianSearchCard.getSnapshot()).toMatchObject({ dirty: false, apiKeyConfigured: true })
+    })
+  })
+
+  it('keeps the stored key when the draft is blank', () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(true)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+    const face = controller.inject()
+
+    face.edit('apiKey', '   ')
+    expect(face.hooks.bailianSearchCard.getSnapshot().dirty).toBe(false)
+    face.save()
+
+    expect(credentials.set).not.toHaveBeenCalled()
+  })
+
+  it('re-reads only the credential reference it watches', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(false)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+    await vi.waitFor(() => { expect(credentials.describe).toHaveBeenCalled() })
+    credentials.describe.mockClear()
+
+    controller.refreshCredential('OTHER_KEY')
+    expect(credentials.describe).not.toHaveBeenCalled()
+
+    credentials.describe.mockImplementation(() => Promise.resolve({
+      rpcId: 'c-1' as never,
+      result: { ok: true as const, value: { credentials: { DEEPSEEK_API_KEY: { configured: true, writable: true } } } },
+    }))
+    controller.refreshCredential('DEEPSEEK_API_KEY')
+
+    await vi.waitFor(() => {
+      expect(controller.inject().hooks.bailianSearchCard.getSnapshot().apiKeyConfigured).toBe(true)
+    })
+  })
+
+  it('addresses a declared reference instead of the default', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(false)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: { apiKeyEnv: 'BAILIAN_KEY' }, user: {} })
+    const face = controller.inject()
+
+    face.edit('apiKey', 'ds-secret')
+    face.save()
+    await vi.waitFor(() => { expect(credentials.set).toHaveBeenCalled() })
+
+    expect(credentials.set).toHaveBeenCalledWith({ ref: 'BAILIAN_KEY', value: 'ds-secret' })
+  })
+
+  it('reports a key the Host did not store as a failed save', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const credentials = credentialsApi(false)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+    const face = controller.inject()
+
+    face.edit('apiKey', 'ds-secret')
+    face.save()
+
+    await vi.waitFor(() => {
+      expect(face.hooks.bailianSearchCard.getSnapshot()).toMatchObject({ failed: true, dirty: true })
+    })
+  })
+
+  it('keeps the card usable when credential requests fail', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const describe = vi.fn(() => Promise.reject(new Error('offline')))
+    const set = vi.fn(() => Promise.reject(new Error('offline')))
+    const controller = new BailianSearchCardController(host.scope, { credentials: { describe, set } } as never)
+    const face = controller.inject()
+    await vi.waitFor(() => { expect(describe).toHaveBeenCalled() })
+
+    host.publish({ status: 'ready', writable: true, value: { model: 'qwen3-max' }, user: {} })
+    face.edit('apiKey', 'ds-secret')
+    face.save()
+    await vi.waitFor(() => { expect(set).toHaveBeenCalled() })
+
+    expect(face.hooks.bailianSearchCard.getSnapshot()).toMatchObject({
+      available: true,
+      apiKeyConfigured: false,
+      model: { text: 'qwen3-max' },
+    })
+  })
+
+  it('ignores a credential read the Host refused', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    const describe = vi.fn(() => Promise.resolve({
+      rpcId: 'c-1' as never,
+      result: { ok: false as const, error: { code: 'credentials-unavailable', message: 'no provider' } },
+    }))
+    const controller = new BailianSearchCardController(host.scope, { credentials: { describe, set: vi.fn() } } as never)
+    await vi.waitFor(() => { expect(describe).toHaveBeenCalled() })
+
+    expect(controller.inject().hooks.bailianSearchCard.getSnapshot().apiKeyConfigured).toBe(false)
+  })
+
+  it('saves all provider fields together', async () => {
+    const host = stubSettingsScope<BailianSearchSettings>()
+    acceptWrites(host)
+    const credentials = credentialsApi(true)
+    const controller = new BailianSearchCardController(host.scope, credentials.api)
+    host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {} })
+    const face = controller.inject()
+
+    face.edit('baseURL', 'https://dashscope.test/v1')
+    face.edit('model', 'qwen3-max')
+    face.edit('maxOutputTokens', '4096')
+    face.edit('searchStrategy', 'max')
+    face.save()
+    await vi.waitFor(() => { expect(host.set).toHaveBeenCalledTimes(4) })
+
+    expect(host.set.mock.calls).toEqual([
+      ['baseURL', 'https://dashscope.test/v1'],
+      ['model', 'qwen3-max'],
+      ['maxOutputTokens', 4096],
+      ['searchStrategy', 'max'],
+    ])
     expect(credentials.set).not.toHaveBeenCalled()
   })
 })
