@@ -156,8 +156,7 @@ const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
  * @returns whether the profiled `true` exited 0.
  */
 function defaultProbeBwrap(argv: readonly string[], timeoutMs: number): boolean {
-  const program = argv[0]
-  if (program === undefined) return false
+  const program = argv[0] as string
   const probe = spawnSync(program, [...argv.slice(1), '--', 'true'], {
     timeout: timeoutMs,
     stdio: 'ignore',
@@ -334,7 +333,7 @@ function validateHardening(hardening: HardeningConfig): ResolvedHardening {
   try {
     tenantIdPattern = new RegExp(patternSource, 'u')
   } catch (error: unknown) {
-    throw new Error(`sandbox-local: hardening.tenantIdPattern does not compile: ${patternSource} (${error instanceof Error ? error.message : String(error)})`)
+    throw new Error(`sandbox-local: hardening.tenantIdPattern does not compile: ${patternSource} (${String(error)})`)
   }
   const maskPaths = hardening.maskPaths as string[]
   for (const path of maskPaths) {

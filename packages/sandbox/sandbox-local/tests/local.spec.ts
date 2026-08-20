@@ -198,7 +198,14 @@ describe('hardened confine', () => {
     const previous = process.env.DSH_UNIT_TEST_ENV
     process.env.DSH_UNIT_TEST_ENV = 'survives'
     try {
-      const { sandbox } = await setup({ hardening: { tenantRoot: tenants, maskPaths: [masked], envWhitelist: ['DSH_UNIT_TEST_ENV'] } }, { platform: 'linux', probeBwrap: () => true })
+      const { sandbox } = await setup({
+        hardening: {
+          tenantRoot: tenants,
+          maskPaths: [masked],
+          envWhitelist: ['DSH_UNIT_TEST_ENV'],
+          envValues: { DSH_FIXED_ENV: 'fixed' },
+        },
+      }, { platform: 'linux', probeBwrap: () => true })
       const confined = sandbox.confine(['true'], WW_A)
       expect(confined.argv).toEqual([
         'bwrap',
@@ -206,7 +213,13 @@ describe('hardened confine', () => {
           tenantRoot: tenants,
           maskPaths: [masked],
           unshareNet: true,
-          env: [{ name: 'DSH_UNIT_TEST_ENV', value: 'survives' }, { name: 'HOME', value: wsA }, { name: 'USER', value: 'tenant_a' }, { name: 'TMPDIR', value: '/tmp' }],
+          env: [
+            { name: 'DSH_UNIT_TEST_ENV', value: 'survives' },
+            { name: 'DSH_FIXED_ENV', value: 'fixed' },
+            { name: 'HOME', value: wsA },
+            { name: 'USER', value: 'tenant_a' },
+            { name: 'TMPDIR', value: '/tmp' },
+          ],
         }),
         '--', 'true',
       ])
@@ -254,6 +267,15 @@ describe('hardened confine', () => {
     expect(probeBwrap).not.toHaveBeenCalled()
   })
 
+  it('uses the host platform when no test platform is injected', async () => {
+    const { sandbox } = await setup({ hardening: { tenantRoot: tenants } }, { probeBwrap: () => true })
+    if (process.platform === 'linux') {
+      expect(sandbox.confine(['true'], WW_A).argv[0]).toBe('bwrap')
+    } else {
+      expect(() => sandbox.confine(['true'], WW_A)).toThrow(`cannot confine on ${process.platform}`)
+    }
+  })
+
   it('collapses the chain to bwrap and fails closed when the hardened probe fails — no Landlock fallback', async () => {
     const probeBwrap = vi.fn(() => false)
     const probeLandlock = vi.fn(() => 'full' as const)
@@ -267,23 +289,55 @@ describe('hardened confine', () => {
 
   it('wraps in a transient scope when a ceiling is set: quiet, collected, unit named per tenant, EROFS dialect plus the scope failure rule', async () => {
     const { sandbox } = await setup({
-      hardening: { tenantRoot: tenants, systemdRun: { memoryMax: '256M', cpuQuota: '50%', tasksMax: '64' } },
+      hardening: { tenantRoot: tenants, systemdRun: { memoryMax: '256M', cpuQuota: '50%' } },
     }, { platform: 'linux', probeBwrap: () => true })
     const confined = sandbox.confine(['true'], WW_A)
-    expect(confined.argv.slice(0, 10)).toEqual([
+    expect(confined.argv.slice(0, 8)).toEqual([
       'systemd-run', '--quiet', '--scope', '--collect',
-      '--property', 'MemoryMax=256M', '--property', 'CPUQuota=50%', '--property', 'TasksMax=64',
+      '--property', 'MemoryMax=256M', '--property', 'CPUQuota=50%',
     ])
-    expect(confined.argv[10]).toBe('--unit')
-    expect(confined.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
-    expect(confined.argv[12]).toBe('bwrap')
+    expect(confined.argv[8]).toBe('--unit')
+    expect(confined.argv[9]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
+    expect(confined.argv[10]).toBe('bwrap')
     expect(confined.runnerFailureRules).toEqual([
       { fatalSignatures: ['bwrap: '] },
       { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
     ])
     // Concurrent scopes never collide on a unit name.
     const second = sandbox.confine(['true'], RO_A)
-    expect(second.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-2$`))
+    expect(second.argv[9]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-2$`))
+  })
+
+  it('builds the hardened bwrap probe with the production scope, profile, and synthetic tenant environment', async () => {
+    const { sandbox } = await setup({
+      hardening: {
+        tenantRoot: tenants,
+        maskPaths: [masked],
+        envWhitelist: [],
+        envValues: { DSH_FIXED_ENV: 'fixed' },
+        systemdRun: { tasksMax: '32' },
+      },
+    }, { platform: 'linux', probeBwrap: () => true })
+    const probeArgv = (sandbox as unknown as { bwrapProbeArgv(): string[] }).bwrapProbeArgv()
+    expect(probeArgv.slice(0, 6)).toEqual([
+      'systemd-run', '--quiet', '--scope', '--collect', '--property', 'TasksMax=32',
+    ])
+    expect(probeArgv[6]).toBe('--unit')
+    expect(probeArgv[7]).toMatch(new RegExp(`^dsh-bwrap-probe-${process.pid}-1$`))
+    expect(probeArgv.slice(8)).toEqual([
+      'bwrap',
+      ...bwrapProfileArgs({ mode: 'read-only', workspaceRoot: tenants }, {
+        tenantRoot: tenants,
+        maskPaths: [masked],
+        unshareNet: true,
+        env: [
+          { name: 'DSH_FIXED_ENV', value: 'fixed' },
+          { name: 'HOME', value: tenants },
+          { name: 'USER', value: 'dsh-probe' },
+          { name: 'TMPDIR', value: '/tmp' },
+        ],
+      }),
+    ])
   })
 
   it('adds --user and only the set ceilings to the scope prefix', async () => {
