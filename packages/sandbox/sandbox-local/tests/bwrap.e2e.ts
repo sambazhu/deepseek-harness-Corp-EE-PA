@@ -1,12 +1,15 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+import type { Config } from '@deepseek-ai/dsh-sandbox-local'
 import { bwrapProfileArgs } from '../src/profiles.ts'
 
 /**
@@ -43,12 +46,34 @@ async function provider(): Promise<LocalSandboxProvider> {
   return ctx.sandbox as LocalSandboxProvider
 }
 
+/** A provider with deployment hardening configured (the tenant-root layout is the caller's). */
+async function hardenedProvider(hardening: NonNullable<Config['hardening']>): Promise<LocalSandboxProvider> {
+  ctx = new Context()
+  await ctx.plugin(LocalSandboxProvider, { hardening })
+  return ctx.sandbox as LocalSandboxProvider
+}
+
+/** A fresh tenant-root layout; returns the root and one tenant's workspace path. */
+async function tenantLayout(): Promise<{ tenants: string; wsA: string }> {
+  const tenants = await tempDir(homedir())
+  const wsA = join(tenants, 'tenant_a', 'workspace')
+  await mkdir(wsA, { recursive: true })
+  return { tenants, wsA }
+}
+
 /** Confine a shell command under `policy` and run it for real; returns the spawn result and the wrap's facts. */
 function runConfined(sandbox: LocalSandboxProvider, command: string, policy: SandboxPolicy) {
   const confined = sandbox.confine(['bash', '-c', command], policy)
   const result = spawnSync(confined.argv[0] as string, confined.argv.slice(1), { timeout: 30_000, encoding: 'utf8' })
   return { result, confined }
 }
+
+/**
+ * The kernel's EROFS denial text as bash relays it, matched across host
+ * locale dialects (English and Chinese observed) — the denial itself, not its
+ * spelling, is the asserted behavior.
+ */
+const EROFS_DENIAL = /read-only file system|只读文件系统/u
 
 describe.skipIf(!bwrapUsable)('sandbox-local: real bwrap confinement', () => {
   it('the passing probe selects the bwrap rung naturally — first in the ladder, full enforcement, EROFS dialect', async () => {
@@ -66,7 +91,7 @@ describe.skipIf(!bwrapUsable)('sandbox-local: real bwrap confinement', () => {
     const { result } = runConfined(sandbox, `echo hi > ${workdir}/denied.txt`, { mode: 'read-only', workspaceRoot: workdir })
     expect(result.status).not.toBe(0)
     // The wrap's denialSignatures must be what the kernel actually prints.
-    expect(result.stderr.toLowerCase()).toContain('read-only file system')
+    expect(result.stderr.toLowerCase()).toMatch(EROFS_DENIAL)
     expect(existsSync(join(workdir, 'denied.txt'))).toBe(false)
   })
 
@@ -104,5 +129,93 @@ describe.skipIf(!bwrapUsable)('sandbox-local: real bwrap confinement', () => {
     expect(result.status).toBe(0)
     expect(result.stdout).toBe('tmp-ok')
     expect(existsSync(target)).toBe(false)
+  })
+})
+
+describe.skipIf(!bwrapUsable)('sandbox-local: hardened bwrap confinement', () => {
+  // The quota cases wrap bwrap in a transient scope; hosts without a usable
+  // systemd-run (containers without a booted manager) self-skip just the quota.
+  const quotaUsable = spawnSync('systemd-run', ['--quiet', '--scope', '--collect', 'true'], { timeout: 5_000, stdio: 'ignore' }).status === 0
+
+  it('masks sibling tenants: tenant A cannot even see tenant B workspace, and the host file is untouched', async () => {
+    const { tenants, wsA } = await tenantLayout()
+    const wsB = join(tenants, 'tenant_b', 'workspace')
+    await mkdir(wsB, { recursive: true })
+    writeFileSync(join(wsB, 'marker.txt'), 'tenant-b-secret')
+    const sandbox = await hardenedProvider({ tenantRoot: tenants })
+    const { result } = runConfined(sandbox, `cat ${join(wsB, 'marker.txt')}`, { mode: 'read-only', workspaceRoot: wsA })
+    expect(result.status).not.toBe(0)
+    expect(readFileSync(join(wsB, 'marker.txt'), 'utf8')).toBe('tenant-b-secret')
+  })
+
+  it('unshares the network: a LIVE host loopback listener is unreachable from the sandbox', async () => {
+    // The live listener is the discriminator: without the namespace a
+    // connection would succeed like the unconfined control.
+    const server = createServer()
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    try {
+      const control = spawnSync('bash', ['-c', `exec 3<>/dev/tcp/127.0.0.1/${port}`], { timeout: 10_000 })
+      expect(control.status).toBe(0)
+      const { tenants, wsA } = await tenantLayout()
+      const sandbox = await hardenedProvider({ tenantRoot: tenants })
+      const { result } = runConfined(sandbox, `exec 3<>/dev/tcp/127.0.0.1/${port}`, { mode: 'read-only', workspaceRoot: wsA })
+      expect(result.status).not.toBe(0)
+    } finally {
+      await new Promise<void>(resolve => server.close(() => { resolve() }))
+    }
+  })
+
+  it('clears the environment to the whitelist: host canary absent, whitelisted name and workspace HOME/USER present', async () => {
+    process.env.DSH_E2E_CANARY = 'host-secret'
+    process.env.DSH_E2E_WHITELISTED = 'kept'
+    try {
+      const { tenants, wsA } = await tenantLayout()
+      const sandbox = await hardenedProvider({ tenantRoot: tenants, envWhitelist: ['DSH_E2E_WHITELISTED'] })
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: wsA }
+      const canary = runConfined(sandbox, 'test -z "${DSH_E2E_CANARY:-}"', policy)
+      expect(canary.result.status).toBe(0)
+      const kept = runConfined(sandbox, 'test "${DSH_E2E_WHITELISTED:-}" = "kept"', policy)
+      expect(kept.result.status).toBe(0)
+      const home = runConfined(sandbox, `test "\${HOME:-}" = "${wsA}"`, policy)
+      expect(home.result.status).toBe(0)
+      const user = runConfined(sandbox, 'test "${USER:-}" = "tenant_a"', policy)
+      expect(user.result.status).toBe(0)
+    } finally {
+      delete process.env.DSH_E2E_CANARY
+      delete process.env.DSH_E2E_WHITELISTED
+    }
+  })
+
+  it('masks configured host paths with an empty read-only tmpfs', async () => {
+    const masked = await tempDir(homedir())
+    writeFileSync(join(masked, 'secret.txt'), 'settings')
+    const { tenants, wsA } = await tenantLayout()
+    const sandbox = await hardenedProvider({ tenantRoot: tenants, maskPaths: [masked] })
+    const { result } = runConfined(sandbox, `ls -A ${masked}`, { mode: 'read-only', workspaceRoot: wsA })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('')
+    expect(readFileSync(join(masked, 'secret.txt'), 'utf8')).toBe('settings')
+  })
+
+  it('workspace-write still lands writes inside the workspace and denies EROFS outside it', async () => {
+    const { tenants, wsA } = await tenantLayout()
+    const outside = await tempDir(homedir())
+    const sandbox = await hardenedProvider({ tenantRoot: tenants })
+    const inside = runConfined(sandbox, `printf hard-ok > ${join(wsA, 'allowed.txt')}`, { mode: 'workspace-write', workspaceRoot: wsA })
+    expect(inside.result.status).toBe(0)
+    expect(readFileSync(join(wsA, 'allowed.txt'), 'utf8')).toBe('hard-ok')
+    const denied = runConfined(sandbox, `echo hi > ${join(outside, 'denied.txt')}`, { mode: 'workspace-write', workspaceRoot: wsA })
+    expect(denied.result.status).not.toBe(0)
+    expect(denied.result.stderr.toLowerCase()).toMatch(EROFS_DENIAL)
+    expect(existsSync(join(outside, 'denied.txt'))).toBe(false)
+  })
+
+  it.skipIf(!quotaUsable)('runs inside a per-tenant transient systemd scope with the configured ceilings', async () => {
+    const { tenants, wsA } = await tenantLayout()
+    const sandbox = await hardenedProvider({ tenantRoot: tenants, systemdRun: { memoryMax: '256M', tasksMax: '64' } })
+    const { result } = runConfined(sandbox, 'cat /proc/self/cgroup', { mode: 'read-only', workspaceRoot: wsA })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('dsh-bwrap-tenant_a')
   })
 })

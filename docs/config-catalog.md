@@ -1616,10 +1616,71 @@ export interface Config {
   runnerFailureSignatures?: string[]
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
+  /**
+   * Deployment hardening for the bwrap rung (Linux only). Setting
+   * `tenantRoot` turns it on — the schema materializes the nested object even
+   * when unconfigured, so that anchor field (the only one without a default)
+   * is the switch; an all-default object stays off and any other configured
+   * field without it fails at construction. On, every confinement
+   * additionally unshares the network namespace (configurable), clears the
+   * environment down to a validated whitelist plus fixed pairs, and masks the
+   * tenant root (every sibling workspace becomes invisible) and any
+   * `maskPaths` with empty read-only tmpfs mounts. The chain collapses to
+   * `bwrap` alone — Landlock cannot express these guarantees — and the bwrap
+   * probe runs the full production prefix, so an unusable hardened profile
+   * fails closed at selection. Each policy's workspace root must sit inside
+   * `tenantRoot` and its first path segment must match `tenantIdPattern`, or
+   * `confine()` rejects the call.
+   */
+  hardening?: HardeningConfig
+}
+
+/**
+ * Per-tenant deployment hardening for the bwrap rung. Every field is
+ * constructor-validated and fails loud on misconfiguration.
+ */
+export interface HardeningConfig {
+  /** Absolute, existing parent of every per-tenant workspace root (`<tenantRoot>/<tenant-id>/…`). */
+  tenantRoot?: string
+  /**
+   * Anchored (`^…$`) regular expression the tenant id — the first path
+   * segment under {@link tenantRoot} — must match. Default
+   * `^[A-Za-z0-9_-]+$`.
+   */
+  tenantIdPattern?: string
+  /**
+   * Absolute, existing host paths masked with an empty read-only tmpfs in
+   * addition to the tenant root (e.g. the harness home holding settings,
+   * credentials, and sessions).
+   */
+  maskPaths?: string[]
+  /**
+   * Unshare the network namespace: no loopback, no DNS, no abstract unix
+   * sockets — the sandbox cannot reach the host's own services. Default true.
+   */
+  unshareNet?: boolean
+  /** Environment names copied verbatim from the provider process into every confinement. Default `PATH LANG LC_ALL TZ TERM`. */
+  envWhitelist?: string[]
+  /** Fixed name→value pairs injected regardless of the host environment; must not overlap {@link envWhitelist}. */
+  envValues?: Record<string, string>
+  /** Wrap bwrap in a transient `systemd-run --scope` unit with resource ceilings; deadlines stay owned by the executors. */
+  systemdRun?: SystemdRunConfig
+}
+
+/** Resource ceilings for the hardened run's transient systemd scope unit. */
+export interface SystemdRunConfig {
+  /** Use `systemd-run --user` (the per-user manager) instead of the system manager. Default false. */
+  user?: boolean
+  /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
+  memoryMax?: string
+  /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
+  cpuQuota?: string
+  /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
+  tasksMax?: string
 }
 ```
 
-Source: [`packages/sandbox/sandbox-local/src/index.ts:44`](../packages/sandbox/sandbox-local/src/index.ts)
+Source: [`packages/sandbox/sandbox-local/src/index.ts:53`](../packages/sandbox/sandbox-local/src/index.ts)
 
 <a id="deepseek-aidsh-sandbox-policy"></a>
 

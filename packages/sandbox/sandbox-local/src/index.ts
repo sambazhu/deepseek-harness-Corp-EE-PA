@@ -17,13 +17,21 @@
  * stops managing DACLs itself. The rung reports partial enforcement because
  * WRITE_RESTRICTED must retain Everyone in its
  * restricting list and NTFS hard links alias one file object across paths.
+ *
+ * Optional deployment hardening (Linux, `hardening` config) extends the bwrap
+ * rung for multi-tenant hosts: every confinement unshares the network
+ * namespace, clears the environment to a validated whitelist, masks the
+ * tenant root (sibling workspaces invisible) plus configured host paths, and
+ * may run inside a transient systemd scope with resource ceilings. The chain
+ * collapses to bwrap and its probe runs the production prefix, so an
+ * unusable hardened profile fails closed at selection.
  * @module @deepseek-ai/dsh-sandbox-local
  */
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   LAUNCHER_BIN,
@@ -39,6 +47,7 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, assertTempRootOutsideWorkspace, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import type { BwrapHardening, BwrapHardeningEnv } from './profiles.ts'
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
@@ -62,11 +71,94 @@ export interface Config {
   runnerFailureSignatures?: string[]
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
+  /**
+   * Deployment hardening for the bwrap rung (Linux only). Setting
+   * `tenantRoot` turns it on — the schema materializes the nested object even
+   * when unconfigured, so that anchor field (the only one without a default)
+   * is the switch; an all-default object stays off and any other configured
+   * field without it fails at construction. On, every confinement
+   * additionally unshares the network namespace (configurable), clears the
+   * environment down to a validated whitelist plus fixed pairs, and masks the
+   * tenant root (every sibling workspace becomes invisible) and any
+   * `maskPaths` with empty read-only tmpfs mounts. The chain collapses to
+   * `bwrap` alone — Landlock cannot express these guarantees — and the bwrap
+   * probe runs the full production prefix, so an unusable hardened profile
+   * fails closed at selection. Each policy's workspace root must sit inside
+   * `tenantRoot` and its first path segment must match `tenantIdPattern`, or
+   * `confine()` rejects the call.
+   */
+  hardening?: HardeningConfig
 }
 
-/** Probe whether `bwrap` can create the profile; the provider caches the bounded result. */
-function defaultProbeBwrap(timeoutMs: number): boolean {
-  const probe = spawnSync('bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent', '--', 'true'], {
+/**
+ * Per-tenant deployment hardening for the bwrap rung. Every field is
+ * constructor-validated and fails loud on misconfiguration.
+ */
+export interface HardeningConfig {
+  /** Absolute, existing parent of every per-tenant workspace root (`<tenantRoot>/<tenant-id>/…`). */
+  tenantRoot?: string
+  /**
+   * Anchored (`^…$`) regular expression the tenant id — the first path
+   * segment under {@link tenantRoot} — must match. Default
+   * `^[A-Za-z0-9_-]+$`.
+   */
+  tenantIdPattern?: string
+  /**
+   * Absolute, existing host paths masked with an empty read-only tmpfs in
+   * addition to the tenant root (e.g. the harness home holding settings,
+   * credentials, and sessions).
+   */
+  maskPaths?: string[]
+  /**
+   * Unshare the network namespace: no loopback, no DNS, no abstract unix
+   * sockets — the sandbox cannot reach the host's own services. Default true.
+   */
+  unshareNet?: boolean
+  /** Environment names copied verbatim from the provider process into every confinement. Default `PATH LANG LC_ALL TZ TERM`. */
+  envWhitelist?: string[]
+  /** Fixed name→value pairs injected regardless of the host environment; must not overlap {@link envWhitelist}. */
+  envValues?: Record<string, string>
+  /** Wrap bwrap in a transient `systemd-run --scope` unit with resource ceilings; deadlines stay owned by the executors. */
+  systemdRun?: SystemdRunConfig
+}
+
+/** Resource ceilings for the hardened run's transient systemd scope unit. */
+export interface SystemdRunConfig {
+  /** Use `systemd-run --user` (the per-user manager) instead of the system manager. Default false. */
+  user?: boolean
+  /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
+  memoryMax?: string
+  /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
+  cpuQuota?: string
+  /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
+  tasksMax?: string
+}
+
+/** Environment names hardening owns on every call; a deployment cannot reconfigure them. */
+const PROVIDER_OWNED_ENV = ['HOME', 'USER', 'TMPDIR'] as const
+
+/** Default tenant-id pattern (a filesystem-safe single path segment). */
+const DEFAULT_TENANT_ID_PATTERN = '^[A-Za-z0-9_-]+$'
+
+/** Default environment whitelist: the portable execution variables, nothing secret-shaped. */
+const DEFAULT_ENV_WHITELIST = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TERM'] as const
+
+/** A valid environment variable name (identical accepted alphabet to the shell's portable set). */
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
+
+/**
+ * Probe whether `bwrap` can create the profile; the provider caches the bounded
+ * result. The argv is the production runner invocation (the systemd-run prefix
+ * and hardened profile under hardening, the base profile otherwise), so a
+ * probe pass means the exact wrap `confine()` will build actually starts.
+ * @param argv - the runner invocation prefix (program, wrap flags, profile).
+ * @param timeoutMs - positive probe timeout.
+ * @returns whether the profiled `true` exited 0.
+ */
+function defaultProbeBwrap(argv: readonly string[], timeoutMs: number): boolean {
+  const program = argv[0]
+  if (program === undefined) return false
+  const probe = spawnSync(program, [...argv.slice(1), '--', 'true'], {
     timeout: timeoutMs,
     stdio: 'ignore',
   })
@@ -148,6 +240,26 @@ interface AclTempCapability {
 }
 
 /**
+ * Constructor-validated deployment hardening. `envBase` holds the
+ * host-resolved whitelist values plus the configured fixed pairs, captured
+ * once at construction; the provider-owned HOME/USER/TMPDIR triple is added
+ * per call because HOME and USER derive from the policy's workspace root.
+ */
+interface ResolvedHardening {
+  tenantRoot: string
+  tenantIdPattern: RegExp
+  maskPaths: readonly string[]
+  unshareNet: boolean
+  envBase: readonly BwrapHardeningEnv[]
+}
+
+/** One confined call's resolved hardening input for {@link bwrapProfileArgs}. */
+interface HardenedCall {
+  tenantId: string
+  profile: BwrapHardening
+}
+
+/**
  * The runner chain per platform — selection is BY PLATFORM first, probes
  * second: a platform's chain is probed in preference order only when it has
  * MORE than one candidate (probing arbitrates; it does not re-validate a
@@ -198,6 +310,99 @@ function assertPositiveFinite(name: string, value: number): void {
 }
 
 /**
+ * Validate and resolve the hardening config. The schema has already applied
+ * every inner default, so the casts record those runtime facts. Fails loud on
+ * the first defect: an uncompilable or unanchored tenant pattern, a relative
+ * or missing path, an unusable env name, a name the provider owns or that
+ * appears in both env tables, or a multi-line scope property.
+ * @param hardening - the schema-resolved hardening config.
+ * @returns the constructor-frozen hardening facts.
+ */
+function validateHardening(hardening: HardeningConfig): ResolvedHardening {
+  const tenantRoot = hardening.tenantRoot as string
+  if (!isAbsolute(tenantRoot)) {
+    throw new Error('sandbox-local: hardening.tenantRoot must be an absolute path')
+  }
+  if (!existsSync(tenantRoot)) {
+    throw new Error(`sandbox-local: hardening.tenantRoot does not exist: ${tenantRoot}`)
+  }
+  const patternSource = hardening.tenantIdPattern as string
+  if (!patternSource.startsWith('^') || !patternSource.endsWith('$')) {
+    throw new Error(`sandbox-local: hardening.tenantIdPattern must be anchored (^…$): ${patternSource}`)
+  }
+  let tenantIdPattern: RegExp
+  try {
+    tenantIdPattern = new RegExp(patternSource, 'u')
+  } catch (error: unknown) {
+    throw new Error(`sandbox-local: hardening.tenantIdPattern does not compile: ${patternSource} (${error instanceof Error ? error.message : String(error)})`)
+  }
+  const maskPaths = hardening.maskPaths as string[]
+  for (const path of maskPaths) {
+    if (!isAbsolute(path)) {
+      throw new Error(`sandbox-local: hardening.maskPaths entries must be absolute: ${path}`)
+    }
+    if (!existsSync(path)) {
+      throw new Error(`sandbox-local: hardening.maskPaths entries must exist: ${path}`)
+    }
+    if (path === tenantRoot) {
+      throw new Error(`sandbox-local: hardening.maskPaths entries must not repeat tenantRoot: ${path}`)
+    }
+  }
+  const envWhitelist = hardening.envWhitelist as string[]
+  const envValues = hardening.envValues as Record<string, string>
+  for (const name of [...envWhitelist, ...Object.keys(envValues)]) {
+    if (!ENV_NAME_PATTERN.test(name)) {
+      throw new Error(`sandbox-local: hardening env names must match ${ENV_NAME_PATTERN.source}: ${name}`)
+    }
+    if ((PROVIDER_OWNED_ENV as readonly string[]).includes(name)) {
+      throw new Error(`sandbox-local: ${PROVIDER_OWNED_ENV.join(', ')} are provider-owned under hardening and cannot be configured: ${name}`)
+    }
+  }
+  if (new Set(envWhitelist).size !== envWhitelist.length) {
+    throw new Error('sandbox-local: hardening.envWhitelist entries must be unique')
+  }
+  for (const name of Object.keys(envValues)) {
+    if (envWhitelist.includes(name)) {
+      throw new Error(`sandbox-local: hardening.envValues entry ${name} also appears in envWhitelist`)
+    }
+  }
+  const run = hardening.systemdRun as Required<SystemdRunConfig>
+  for (const [field, value] of [['memoryMax', run.memoryMax], ['cpuQuota', run.cpuQuota], ['tasksMax', run.tasksMax]] as const) {
+    if (value !== '' && /[\r\n]/u.test(value)) {
+      throw new Error(`sandbox-local: hardening.systemdRun.${field} must be a single-line value`)
+    }
+  }
+  const envBase: BwrapHardeningEnv[] = []
+  for (const name of envWhitelist) {
+    const value = process.env[name] ?? ''
+    // An unset or empty host variable contributes nothing: injecting an empty
+    // value would shadow nothing (clearenv already ran) and only add noise.
+    if (value !== '') envBase.push({ name, value })
+  }
+  for (const [name, value] of Object.entries(envValues)) {
+    envBase.push({ name, value })
+  }
+  return { tenantRoot, tenantIdPattern, maskPaths, unshareNet: hardening.unshareNet as boolean, envBase }
+}
+
+/**
+ * Whether every hardening field sits at its schema default — the only state in
+ * which a `tenantRoot`-less hardening object may stay off. Anything else the
+ * operator spelled must be anchored by a tenant root or fail loud.
+ * @param hardening - the schema-resolved hardening config.
+ * @returns whether no hardening field is configured.
+ */
+function isUnconfiguredHardening(hardening: HardeningConfig): boolean {
+  const run = hardening.systemdRun as Required<SystemdRunConfig>
+  return hardening.maskPaths?.length === 0
+    && hardening.envWhitelist?.join('\u{0}') === DEFAULT_ENV_WHITELIST.join('\u{0}')
+    && Object.keys(hardening.envValues ?? {}).length === 0
+    && hardening.unshareNet !== false
+    && hardening.tenantIdPattern === DEFAULT_TENANT_ID_PATTERN
+    && !run.user && run.memoryMax === '' && run.cpuQuota === '' && run.tasksMax === ''
+}
+
+/**
  * The denial dialect each runner's kernel speaks — the case-insensitive stderr substrings a
  * denied file effect produces under it, carried on every wrap (the seam's
  * `ConfinedArgv.denialSignatures`).
@@ -240,6 +445,16 @@ const RUNNER_FAILURE_RULES = {
 } as const satisfies Record<SelectedRunner['runner'], readonly RunnerFailureRule[]>
 
 /**
+ * The transient-scope wrap's fatal dialect, appended to the selected rung's
+ * rules whenever the systemd-run prefix is active: these lines mean the scope
+ * (and with it the confined command) never started — a sandbox failure, not a
+ * task failure. Deadlines are deliberately absent: executors own timeouts.
+ */
+const SYSTEMD_RUN_FAILURE_RULE = {
+  fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'],
+} as const satisfies RunnerFailureRule
+
+/**
  * Local process-sandbox provider. Registers as `ctx.sandbox`. Caches the
  * chain verdict and, on the windows-acl rung, the write grants
  * ({@link AclWriteGrant}: the standing workspace-root grant per workspace
@@ -253,6 +468,20 @@ export class LocalSandboxProvider extends SandboxProvider {
     runnerCommand: z.array(z.string()).default([]),
     runnerFailureSignatures: z.array(z.string()).default([]),
     probeTimeoutMs: z.natural().default(5_000),
+    hardening: z.object({
+      tenantRoot: z.string(),
+      tenantIdPattern: z.string().default(DEFAULT_TENANT_ID_PATTERN),
+      maskPaths: z.array(z.string()).default([]),
+      unshareNet: z.boolean().default(true),
+      envWhitelist: z.array(z.string()).default([...DEFAULT_ENV_WHITELIST]),
+      envValues: z.dict(z.string()).default({}),
+      systemdRun: z.object({
+        user: z.boolean().default(false),
+        memoryMax: z.string().default(''),
+        cpuQuota: z.string().default(''),
+        tasksMax: z.string().default(''),
+      }),
+    }),
   })
 
   /** Test hook (mirrors the bash executors' `internals`). */
@@ -261,6 +490,12 @@ export class LocalSandboxProvider extends SandboxProvider {
   private readonly runnerCommand: string[] | undefined
   private readonly configuredRunnerFailureSignatures: string[]
   private readonly probeTimeoutMs: number
+  /** Validated deployment hardening; undefined = off (byte-identical legacy profiles). */
+  private readonly hardening: ResolvedHardening | undefined
+  /** Validated transient-scope ceilings; undefined = no systemd-run wrap. */
+  private readonly systemdRun: { user: boolean; memoryMax: string; cpuQuota: string; tasksMax: string } | undefined
+  /** Monotonic scope-unit discriminator: concurrent scopes must never collide on a unit name. */
+  private systemdUnitCounter = 0
   /** Cached chain verdict; undefined until the first confined wrap needs it. */
   private selectedRunner: SelectedRunner | 'unavailable' | undefined
   /**
@@ -293,6 +528,20 @@ export class LocalSandboxProvider extends SandboxProvider {
     this.configuredRunnerFailureSignatures = runnerFailureSignatures
     this.probeTimeoutMs = config.probeTimeoutMs as number
     assertPositiveFinite('probeTimeoutMs', this.probeTimeoutMs)
+    // Hardening validation is self-contained at load: every fact is checkable
+    // without a policy, and a wrong tenantRoot/pattern/env table must never
+    // surface as a per-command sandbox failure. The schema materializes the
+    // nested object even when unconfigured, so `tenantRoot` (its only field
+    // without a default) is the switch: present = on, all-default = off, any
+    // other configured field without it fails loud. The platform gate lives
+    // in confine() — it reads the same effective platform the chain walk does.
+    const hardening = config.hardening
+    if (hardening !== undefined && hardening.tenantRoot !== undefined) {
+      this.hardening = validateHardening(hardening)
+      this.systemdRun = hardening.systemdRun as Required<SystemdRunConfig>
+    } else if (hardening !== undefined && !isUnconfiguredHardening(hardening)) {
+      throw new Error('sandbox-local: hardening requires tenantRoot')
+    }
     // The temp grants are revoked with the provider: a clean server
     // shutdown leaves no temp ACEs behind (workspace ACEs stand by design —
     // the reuse cache; an unclean shutdown leaves them for the next
@@ -305,7 +554,9 @@ export class LocalSandboxProvider extends SandboxProvider {
   /**
    * Wrap `argv` in the selected runner's invocation for `policy` — the configured
    * `runnerCommand` when present (the operator's assertion, no probe), else the platform
-   * chain's runner speaking its own profile dialect.
+   * chain's runner speaking its own profile dialect. Under hardening the profile
+   * additionally carries the net/env/mask guarantees and may sit inside a
+   * transient systemd scope.
    *
    * @param argv - the exact argv the caller is about to spawn.
    * @param policy - the file-effect policy this execution runs under.
@@ -314,33 +565,111 @@ export class LocalSandboxProvider extends SandboxProvider {
    *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner.
    */
   confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
+    const hardened = this.hardenedCall(policy)
     if (this.runnerCommand !== undefined) {
+      const systemdFailureRules = this.systemdQuotaActive() && hardened !== undefined ? [SYSTEMD_RUN_FAILURE_RULE] : []
       return {
-        argv: [...this.runnerCommand, ...bwrapProfileArgs(policy), '--', ...argv],
+        argv: [...this.systemdRunPrefix(hardened), ...this.runnerCommand, ...bwrapProfileArgs(policy, hardened?.profile), '--', ...argv],
         enforcement: 'full',
         denialSignatures: DENIAL_SIGNATURES.runnerCommand,
-        runnerFailureRules: [{ fatalSignatures: this.configuredRunnerFailureSignatures }],
+        runnerFailureRules: [{ fatalSignatures: this.configuredRunnerFailureSignatures }, ...systemdFailureRules],
       }
     }
     const selected = this.selectRunner(policy.mode)
-    const runnerArgv = this.runnerArgv(selected.runner, policy)
+    const runnerArgv = this.runnerArgv(selected.runner, policy, hardened)
     return {
       argv: [...runnerArgv, '--', ...argv],
       enforcement: selected.enforcement,
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
-      runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],
+      runnerFailureRules: this.hardenedFailureRules(selected.runner),
     }
   }
 
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
-  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
+  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy, hardened: HardenedCall | undefined): string[] {
     switch (runner) {
-      case 'bwrap': return ['bwrap', ...bwrapProfileArgs(policy)]
+      case 'bwrap': return [...this.systemdRunPrefix(hardened), 'bwrap', ...bwrapProfileArgs(policy, hardened?.profile)]
       case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
       case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
       case 'windows-acl': return this.windowsAclRunnerArgv(policy)
       default: return assertNever(runner)
     }
+  }
+
+  /**
+   * Resolve one policy's hardened call: the tenant id under the configured
+   * root and the complete profile input. Rejects (a plain error, not the
+   * fail-closed sandbox error — this is a routing/configuration defect, not a
+   * missing runner) a workspace root outside the tenant root or whose first
+   * path segment fails the tenant pattern, and a non-Linux effective platform.
+   * @param policy - the resolved per-call policy.
+   * @returns the tenant id and profile input, or undefined when hardening is off.
+   */
+  private hardenedCall(policy: SandboxPolicy): HardenedCall | undefined {
+    const hardening = this.hardening
+    if (hardening === undefined) return undefined
+    const platform = this.internals.platform ?? process.platform
+    if (platform !== 'linux') {
+      throw new Error(`sandbox-local: hardening is bwrap-only and cannot confine on ${platform}`)
+    }
+    const rel = relative(hardening.tenantRoot, policy.workspaceRoot)
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+      throw new Error(`sandbox-local: workspace root ${policy.workspaceRoot} is not a tenant directory under ${hardening.tenantRoot}`)
+    }
+    const tenantId = rel.split('/')[0] as string
+    if (!hardening.tenantIdPattern.test(tenantId)) {
+      throw new Error(`sandbox-local: tenant id ${tenantId} (first segment of ${rel}) does not match the configured pattern`)
+    }
+    return {
+      tenantId,
+      profile: {
+        tenantRoot: hardening.tenantRoot,
+        maskPaths: hardening.maskPaths,
+        unshareNet: hardening.unshareNet,
+        env: [
+          ...hardening.envBase,
+          { name: 'HOME', value: policy.workspaceRoot },
+          { name: 'USER', value: tenantId },
+          { name: 'TMPDIR', value: '/tmp' },
+        ],
+      },
+    }
+  }
+
+  /** Whether the systemd-run wrap is configured with at least one ceiling (prefix and failure rule appear together). */
+  private systemdQuotaActive(): boolean {
+    const run = this.systemdRun
+    return run !== undefined && (run.memoryMax !== '' || run.cpuQuota !== '' || run.tasksMax !== '')
+  }
+
+  /**
+   * The transient-scope prefix for one hardened call. The unit name embeds
+   * the tenant id plus a per-process monotonic counter: concurrent scopes
+   * never collide, and the name is greppable per tenant in the journal.
+   * @param hardened - the call's hardened resolution; absent yields no prefix.
+   * @returns the argv entries to place before bwrap.
+   */
+  private systemdRunPrefix(hardened: HardenedCall | undefined): string[] {
+    const run = this.systemdRun
+    if (run === undefined || hardened === undefined || !this.systemdQuotaActive()) return []
+    const args = ['systemd-run', '--quiet', '--scope', '--collect']
+    if (run.user) args.push('--user')
+    if (run.memoryMax !== '') args.push('--property', `MemoryMax=${run.memoryMax}`)
+    if (run.cpuQuota !== '') args.push('--property', `CPUQuota=${run.cpuQuota}`)
+    if (run.tasksMax !== '') args.push('--property', `TasksMax=${run.tasksMax}`)
+    args.push('--unit', `dsh-bwrap-${hardened.tenantId}-${process.pid}-${++this.systemdUnitCounter}`)
+    return args
+  }
+
+  /**
+   * The wrap's runner-failure rules, carrying the transient-scope dialect
+   * when the systemd-run prefix is active.
+   * @param runner - the selected rung.
+   * @returns the rules for the wrap's `runnerFailureRules`.
+   */
+  private hardenedFailureRules(runner: SelectedRunner['runner']): readonly RunnerFailureRule[] {
+    const rules = RUNNER_FAILURE_RULES[runner]
+    return this.systemdQuotaActive() ? [...rules, SYSTEMD_RUN_FAILURE_RULE] : rules
   }
 
   /**
@@ -497,6 +826,15 @@ export class LocalSandboxProvider extends SandboxProvider {
 
   /** Walk this platform's chain: sole candidate unprobed, several probed in order, none usable → unavailable. */
   private chainVerdict(): SelectedRunner | 'unavailable' {
+    if (this.hardening !== undefined) {
+      // Hardening collapses the chain to the bwrap rung — Landlock cannot
+      // express the netns, env, and mask guarantees, so a fallback would
+      // silently drop them. Unlike a sole-candidate chain this rung IS probed:
+      // the probe runs the full production prefix, and a host that cannot
+      // start the hardened profile fails closed here.
+      const enforcement = this.probeRunner('bwrap')
+      return enforcement === 'unusable' ? 'unavailable' : { runner: 'bwrap', enforcement }
+    }
     const chain = this.internals.chain ?? PLATFORM_CHAINS[this.internals.platform ?? process.platform] ?? []
     const [first, ...rest] = chain
     if (first === undefined) return 'unavailable'
@@ -518,7 +856,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     // partial for its documented Everyone and hard-link boundaries.
     switch (runner) {
       case 'bwrap': {
-        const probe = this.internals.probeBwrap ?? (() => defaultProbeBwrap(this.probeTimeoutMs))
+        const probe = this.internals.probeBwrap ?? (() => defaultProbeBwrap(this.bwrapProbeArgv(), this.probeTimeoutMs))
         return probe() ? 'full' : 'unusable'
       }
       case 'landlock': {
@@ -536,6 +874,37 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       default: return assertNever(runner)
     }
+  }
+
+  /**
+   * The bwrap probe argv: exactly the production wrap for a read-only policy —
+   * the base profile, or under hardening the tenant-masked profile with the
+   * transient-scope prefix — so a passing probe means the wrap `confine()`
+   * builds actually starts on this host. The probe's synthetic tenant (`probe`
+   * for the unit name, `HOME` at the tenant root) mirrors the production env
+   * table without asserting any particular tenant layout.
+   * @returns the runner invocation prefix the default probe appends `-- true` to.
+   */
+  private bwrapProbeArgv(): string[] {
+    const hardening = this.hardening
+    if (hardening === undefined) {
+      return ['bwrap', ...bwrapProfileArgs({ mode: 'read-only', workspaceRoot: '/' })]
+    }
+    const hardened: HardenedCall = {
+      tenantId: 'probe',
+      profile: {
+        tenantRoot: hardening.tenantRoot,
+        maskPaths: hardening.maskPaths,
+        unshareNet: hardening.unshareNet,
+        env: [
+          ...hardening.envBase,
+          { name: 'HOME', value: hardening.tenantRoot },
+          { name: 'USER', value: 'dsh-probe' },
+          { name: 'TMPDIR', value: '/tmp' },
+        ],
+      },
+    }
+    return [...this.systemdRunPrefix(hardened), 'bwrap', ...bwrapProfileArgs({ mode: 'read-only', workspaceRoot: hardening.tenantRoot }, hardened.profile)]
   }
 
   /** The Landlock launcher to probe and exec (test hook over the resolved one). */
