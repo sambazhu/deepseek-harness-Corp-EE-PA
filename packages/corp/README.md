@@ -1,0 +1,12 @@
+# corp/ — centralized corporate employee assistant
+
+English | [中文](README.zh.md)
+
+Corporate control-plane packages keep employee identity and Host authorization outside the upstream Session format and Agent loop. Channel adapters resolve an authenticated external subject to an internal principal, then use the conversation service instead of driving Agents or Session persistence directly.
+
+| Package | Role | ctx key |
+|---|---|---|
+| [`enterprise-identity/`](enterprise-identity/README.md) | Opaque internal ids, external identity tuples, and trusted principal values | — |
+| [`enterprise-directory/`](enterprise-directory/README.md) | Employee directory and authoritative Session-ownership Service Definition | `enterpriseDirectory` |
+| [`enterprise-directory-sqlite/`](enterprise-directory-sqlite/README.md) | Separate monotonic-schema SQLite directory provider | `enterpriseDirectory` |
+| [`enterprise-conversation/`](enterprise-conversation/README.md) | Authorized corporate Agent and Session lifecycle Consumer | `enterpriseConversations` |

@@ -91,12 +91,29 @@ const GROUP_ORDER = [
   'telemetry',
   'storage',
   'workspace',
+  'corp',
   'support',
   'acp',
   'ui',
 ]
 
 const SERVICE_ROLES: ServiceRole[] = [
+  {
+    key: 'enterpriseDirectory',
+    pkg: 'enterprise-directory',
+    title: 'Corporate identity and Session ownership authority',
+    mode: 'seam',
+    implementations: ['enterprise-directory-sqlite'],
+    consumers: ['enterprise-conversation'],
+    note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
+  },
+  {
+    key: 'enterpriseConversations',
+    pkg: 'enterprise-conversation',
+    title: 'Authorized employee conversation service',
+    mode: 'core',
+    note: 'The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal.',
+  },
   {
     key: 'attachments',
     pkg: 'attachment',

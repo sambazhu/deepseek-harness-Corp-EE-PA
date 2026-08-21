@@ -50,6 +50,14 @@ dsh --profile web --dump-config
 | [`core/scope`](subsystems/scope.md) | 按 agent 划分作用域的注册原语 | 库，无 ctx 键 |
 | [`llm/llm`](subsystems/llm-streaming.md) | 消息与流式词汇表，以及适配器 seam | `ctx.llm` |
 
+<a id="corporate-control-plane"></a>
+
+## 企业控制平面
+
+企业 fork 在不修改 `SessionHeader` 或 `agent-loop` 的前提下增加 [`packages/corp`](../packages/corp/README.md)。通过认证的 Web 与企业微信身份先由 `ctx.enterpriseDirectory` 解析为不透明员工主体；随后 `ctx.enterpriseConversations` 在创建、恢复、提示、取消或列出 Agent 之前，校验员工助理分配和持久 Session 归属。SQLite 提供方把企业状态保存在独立版本数据库中，并在配置的租户根目录下派生工作区。
+
+Agent 创建会在未发布 setup 前预留 Session 归属，在该 setup 中挂载归属记录指定的 preset，并在同步发布点提交归属。恢复流程会拒绝缺失归属，或工作区/preset 与持久化 Session header 不一致的情况。更完整的渠道、扩展市场和管理员设计记录在[企业员工助理提案](../.agents/notes/proposed/architecture/2026-08-21-centralized-corporate-employee-assistant.md)中。
+
 <a id="events"></a>
 
 ## 事件

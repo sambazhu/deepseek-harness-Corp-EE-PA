@@ -36,6 +36,7 @@ packages/    @deepseek-ai/dsh-<pkg> workspaces at packages/<group>/<pkg>/
   hooks/       Claude Code/Codex hook bridges + wire-protocol library
   session/     durable session data: persistence, projection, titles, telemetry
   identity/    anonymous identity
+  corp/        corporate employee identity, directory, conversation, channels, extensions, administration
   settings/    user-settings capability + file provider
   credentials/ credential-reference capability + env/.env provider
   acp/         automation-only Agent Client Protocol server

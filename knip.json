@@ -356,6 +356,11 @@
         "src/**/*.ts"
       ]
     },
+    "packages/corp/enterprise-directory": {
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
     "packages/attachment/attachment": {
       "project": [
         "src/**/*.ts"

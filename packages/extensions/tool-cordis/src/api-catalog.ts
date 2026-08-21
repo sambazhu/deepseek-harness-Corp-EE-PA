@@ -642,6 +642,122 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'enterpriseConversations',
+    summary: 'The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and employee Session listing.',
+    description: 'The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and employee Session listing. Every public operation accepts a principal produced by trusted identity resolution and rechecks durable ownership.',
+    methods: [
+      {
+        signature: 'async create(principal: EnterprisePrincipal, input: CreateEnterpriseConversationInput): Promise<EnterpriseConversation>',
+        description: 'Create and publish a new employee Session after reserving its ownership.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'input', description: 'assigned assistant and source channel.' }],
+        returns: 'the new Session identity and committed ownership.',
+      },
+      {
+        signature: 'async resume(principal: EnterprisePrincipal, id: SessionId): Promise<EnterpriseConversation>',
+        description: 'Resume an employee-owned Session when cold, or return its live identity.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'id', description: 'owned Session identity.' }],
+        returns: 'the Session identity and ownership snapshot.',
+      },
+      {
+        signature: 'async prompt(principal: EnterprisePrincipal, id: SessionId, text: string): Promise<EnterprisePromptAcceptance>',
+        description: 'Queue one ordinary employee message on an authorized Session.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'id', description: 'owned Session identity.' }, { name: 'text', description: 'non-empty user text from the channel adapter.' }],
+        returns: 'the accepted message identity.',
+      },
+      {
+        signature: 'async cancel(principal: EnterprisePrincipal, id: SessionId): Promise<boolean>',
+        description: 'Cancel the active turn of an authorized live Session without resuming a cold one.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'id', description: 'owned Session identity.' }],
+        returns: 'whether a live Agent was present.',
+      },
+      {
+        signature: 'list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>',
+        description: 'List only the authenticated employee\'s Sessions.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }],
+        returns: 'ownership records newest first.',
+      },
+    ],
+  },
+  {
+    key: 'enterpriseDirectory',
+    summary: 'Corporate directory and Session-ownership Service Definition.',
+    description: 'Corporate directory and Session-ownership Service Definition. Administrative Consumers govern mutation authority; trusted channel Consumers use only principal resolution and ownership operations.',
+    methods: [
+      {
+        signature: 'abstract createEmployee(input?: CreateEmployeeInput): Promise<EmployeeRecord>',
+        description: 'Provision one employee with a fresh opaque id.',
+        parameters: [{ name: 'input', description: 'display metadata and initial roles.' }],
+        returns: 'the durable employee record.',
+      },
+      {
+        signature: 'abstract setEmployeeStatus(id: EmployeeId, status: EnterpriseRecordStatus): Promise<EmployeeRecord>',
+        description: 'Change employee access state.',
+        parameters: [{ name: 'id', description: 'employee to update.' }, { name: 'status', description: 'new lifecycle state.' }],
+        returns: 'the updated record.',
+      },
+      {
+        signature: 'abstract bindIdentity(input: BindIdentityInput): Promise<void>',
+        description: 'Bind one external identity tuple to an employee.',
+        parameters: [{ name: 'input', description: 'binding owner and external subject.' }],
+        returns: 'resolution after the durable write.',
+      },
+      {
+        signature: 'abstract resolvePrincipal(subject: EnterpriseIdentitySubject): Promise<EnterprisePrincipal | undefined>',
+        description: 'Resolve an authenticated external identity to an active internal principal.',
+        parameters: [{ name: 'subject', description: 'trusted source tuple supplied by a channel adapter.' }],
+        returns: 'the active principal, or `undefined` when unbound.',
+      },
+      {
+        signature: 'abstract createAssistantProfile(input: CreateAssistantProfileInput): Promise<AssistantProfileRecord>',
+        description: 'Create an administrator-owned assistant profile.',
+        parameters: [{ name: 'input', description: 'profile composition values.' }],
+        returns: 'the durable profile.',
+      },
+      {
+        signature: 'abstract getAssistantProfile(id: AssistantProfileId): Promise<AssistantProfileRecord | undefined>',
+        description: 'Read an assistant profile.',
+        parameters: [{ name: 'id', description: 'profile identity.' }],
+        returns: 'the record, or `undefined` when absent.',
+      },
+      {
+        signature: 'abstract assignEmployeeAssistant(input: AssignEmployeeAssistantInput): Promise<EmployeeAssistantRecord>',
+        description: 'Assign a profile to an employee using the provider\'s canonical workspace policy.',
+        parameters: [{ name: 'input', description: 'employee, profile, and optional extension revision.' }],
+        returns: 'the durable employee assistant.',
+      },
+      {
+        signature: 'abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistantRecord | undefined>',
+        description: 'Read an employee assistant assignment.',
+        parameters: [{ name: 'id', description: 'assignment identity.' }],
+        returns: 'the record, or `undefined` when absent.',
+      },
+      {
+        signature: 'abstract reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation>',
+        description: 'Prepare authoritative Session ownership before Agent creation.',
+        parameters: [{ name: 'input', description: 'Session, assignment, and channel identities.' }],
+        returns: 'a capability for the exact pending reservation.',
+      },
+      {
+        signature: 'abstract getSessionOwnership(id: SessionId): Promise<SessionOwnershipRecord | undefined>',
+        description: 'Read active Session ownership.',
+        parameters: [{ name: 'id', description: 'Harness Session identity.' }],
+        returns: 'the active record, or `undefined` for absent or pending ownership.',
+      },
+      {
+        signature: 'abstract listSessionOwnership(employee: EmployeeId): Promise<SessionOwnershipRecord[]>',
+        description: 'List one employee\'s active Session ownership records.',
+        parameters: [{ name: 'employee', description: 'owning employee.' }],
+        returns: 'records ordered by creation time, newest first.',
+      },
+      {
+        signature: 'abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<void>',
+        description: 'Recover reservations left by an interrupted unpublished creation. A pending row that already has durable Session data is inconsistent and rejects startup instead of guessing ownership.',
+        parameters: [{ name: 'persisted', description: 'Session ids currently materialized by the Session backend.' }],
+        returns: 'resolution after safe stale reservations are removed.',
+      },
+    ],
+  },
+  {
     key: 'fileReferences',
     summary: 'Host capability for cancellable file-reference discovery.',
     description: 'Host capability for cancellable file-reference discovery.',
@@ -2813,8 +2929,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AssembledSection {\n    name: string;\n    text: string;\n}',
   },
   {
+    name: 'AssignEmployeeAssistantInput',
+    declaration: 'export interface AssignEmployeeAssistantInput {\n    readonly employeeId: EmployeeId;\n    readonly profileId: AssistantProfileId;\n    readonly extensionRevisionId?: EmployeeExtensionRevisionId;\n}',
+  },
+  {
     name: 'AssistantMessage',
     declaration: 'export interface AssistantMessage extends Message {\n    readonly role: \'assistant\';\n    readonly source: ModelMessageSource;\n}',
+  },
+  {
+    name: 'AssistantProfileId',
+    declaration: 'export type AssistantProfileId = Branded<\'AssistantProfileId\'>;',
+  },
+  {
+    name: 'AssistantProfileRecord',
+    declaration: 'export interface AssistantProfileRecord {\n    readonly id: AssistantProfileId;\n    readonly displayName: string;\n    readonly agentPreset: string;\n    readonly modelPolicyId: ModelPolicyId;\n    readonly status: EnterpriseRecordStatus;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'AssistantProvenance',
@@ -2839,6 +2967,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BashEnvVariableInfo',
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
+  },
+  {
+    name: 'BindIdentityInput',
+    declaration: 'export interface BindIdentityInput {\n    readonly employeeId: EmployeeId;\n    readonly subject: EnterpriseIdentitySubject;\n}',
   },
   {
     name: 'Branded',
@@ -3013,6 +3145,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateAgentOptions {\n    readonly sessionId: SessionId;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n    };\n    readonly seed?: readonly SessionEvent[];\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
   },
   {
+    name: 'CreateAssistantProfileInput',
+    declaration: 'export interface CreateAssistantProfileInput {\n    readonly displayName: string;\n    readonly agentPreset: string;\n    readonly modelPolicyId: ModelPolicyId;\n}',
+  },
+  {
+    name: 'CreateEmployeeInput',
+    declaration: 'export interface CreateEmployeeInput {\n    readonly displayName?: string;\n    readonly roles?: readonly EnterpriseRole[];\n}',
+  },
+  {
+    name: 'CreateEnterpriseConversationInput',
+    declaration: 'export interface CreateEnterpriseConversationInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly channelId: EnterpriseChannelId;\n}',
+  },
+  {
     name: 'CreateGoalRequest',
     declaration: 'export interface CreateGoalRequest {\n    readonly objective: string;\n    readonly maxGoalRounds?: number;\n}',
   },
@@ -3141,8 +3285,56 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EditGoalRequest {\n    readonly objective?: string;\n    readonly maxGoalRounds?: number;\n}',
   },
   {
+    name: 'EmployeeAssistantId',
+    declaration: 'export type EmployeeAssistantId = Branded<\'EmployeeAssistantId\'>;',
+  },
+  {
+    name: 'EmployeeAssistantRecord',
+    declaration: 'export interface EmployeeAssistantRecord {\n    readonly id: EmployeeAssistantId;\n    readonly employeeId: EmployeeId;\n    readonly profileId: AssistantProfileId;\n    readonly workspace: string;\n    readonly extensionRevisionId?: EmployeeExtensionRevisionId;\n    readonly status: EnterpriseRecordStatus;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'EmployeeExtensionRevisionId',
+    declaration: 'export type EmployeeExtensionRevisionId = Branded<\'EmployeeExtensionRevisionId\'>;',
+  },
+  {
+    name: 'EmployeeId',
+    declaration: 'export type EmployeeId = Branded<\'EmployeeId\'>;',
+  },
+  {
+    name: 'EmployeeRecord',
+    declaration: 'export interface EmployeeRecord {\n    readonly id: EmployeeId;\n    readonly status: EnterpriseRecordStatus;\n    readonly displayName?: string;\n    readonly roles: readonly EnterpriseRole[];\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
     name: 'EncodedImageAttachment',
     declaration: 'export interface EncodedImageAttachment {\n    mediaType: ImageMediaType;\n    data: string;\n    name?: string;\n}',
+  },
+  {
+    name: 'EnterpriseChannelId',
+    declaration: 'export type EnterpriseChannelId = Branded<\'EnterpriseChannelId\'>;',
+  },
+  {
+    name: 'EnterpriseConversation',
+    declaration: 'export interface EnterpriseConversation {\n    readonly sessionId: SessionId;\n    readonly ownership: SessionOwnershipRecord;\n}',
+  },
+  {
+    name: 'EnterpriseIdentitySubject',
+    declaration: 'export interface EnterpriseIdentitySubject {\n    readonly providerId: IdentityProviderId;\n    readonly subjectId: IdentitySubjectId;\n}',
+  },
+  {
+    name: 'EnterprisePrincipal',
+    declaration: 'export interface EnterprisePrincipal {\n    readonly employeeId: EmployeeId;\n    readonly subject: EnterpriseIdentitySubject;\n    readonly roles: readonly EnterpriseRole[];\n}',
+  },
+  {
+    name: 'EnterprisePromptAcceptance',
+    declaration: 'export interface EnterprisePromptAcceptance {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n}',
+  },
+  {
+    name: 'EnterpriseRecordStatus',
+    declaration: 'export type EnterpriseRecordStatus = \'active\' | \'disabled\';',
+  },
+  {
+    name: 'EnterpriseRole',
+    declaration: 'export type EnterpriseRole = \'employee\' | \'administrator\';',
   },
   {
     name: 'EpochHeader',
@@ -3251,6 +3443,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GoalView',
     declaration: 'export interface GoalView extends GoalSnapshot {\n    readonly roundsStarted: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly activation: GoalActivation;\n}',
+  },
+  {
+    name: 'IdentityProviderId',
+    declaration: 'export type IdentityProviderId = Branded<\'IdentityProviderId\'>;',
+  },
+  {
+    name: 'IdentitySubjectId',
+    declaration: 'export type IdentitySubjectId = Branded<\'IdentitySubjectId\'>;',
   },
   {
     name: 'ImageAttachmentLimits',
@@ -3589,6 +3789,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
   },
   {
+    name: 'ModelPolicyId',
+    declaration: 'export type ModelPolicyId = Branded<\'ModelPolicyId\'>;',
+  },
+  {
     name: 'ObjectJsonSchema',
     declaration: 'export type ObjectJsonSchema = JsonSchemaNode & {\n    type: \'object\';\n};',
   },
@@ -3719,6 +3923,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RequestRunOutcome',
     declaration: 'export type RequestRunOutcome = \'approved\' | \'completed\' | \'rejected\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'ReserveSessionOwnershipInput',
+    declaration: 'export interface ReserveSessionOwnershipInput {\n    readonly sessionId: SessionId;\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly channelId: EnterpriseChannelId;\n}',
   },
   {
     name: 'ResolvedAlwaysRetryPolicy',
@@ -3955,6 +4163,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionLogSnapshot',
     declaration: 'export interface SessionLogSnapshot {\n    session: SessionHeader;\n    events: SessionEvent[];\n}',
+  },
+  {
+    name: 'SessionOwnershipRecord',
+    declaration: 'export interface SessionOwnershipRecord {\n    readonly sessionId: SessionId;\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly employeeId: EmployeeId;\n    readonly channelId: EnterpriseChannelId;\n    readonly workspace: string;\n    readonly agentPreset: string;\n    readonly modelPolicyId: ModelPolicyId;\n    readonly extensionRevisionId?: EmployeeExtensionRevisionId;\n    readonly createdAt: number;\n    readonly activatedAt: number;\n}',
+  },
+  {
+    name: 'SessionOwnershipReservation',
+    declaration: 'export interface SessionOwnershipReservation {\n    readonly ownership: Omit<SessionOwnershipRecord, \'activatedAt\'>;\n    commit(): void;\n    rollback(): void;\n}',
   },
   {
     name: 'SessionPersistenceRevision',
