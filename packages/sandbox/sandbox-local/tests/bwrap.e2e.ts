@@ -230,7 +230,7 @@ describe.skipIf(!bwrapUsable)('sandbox-local: hardened bwrap confinement', () =>
     const { tenants, wsA } = await tenantLayout()
     const sandbox = await hardenedProvider({
       tenantRoot: tenants,
-      systemdRun: { memoryMax: '256M', memorySwapMax: '0', tasksMax: '64' },
+      systemdRun: { memoryMax: '256M', memorySwapMax: '0', cpuQuota: '100%', tasksMax: '64' },
     })
     const inspectLimits = String.raw`
       cgroup=$(awk -F: '$1 == "0" { print $3 }' /proc/self/cgroup)
@@ -239,11 +239,17 @@ describe.skipIf(!bwrapUsable)('sandbox-local: hardened bwrap confinement', () =>
       cat "/sys/fs/cgroup$cgroup/memory.max"
       printf 'memory.swap.max='
       cat "/sys/fs/cgroup$cgroup/memory.swap.max"
+      printf 'cpu.max='
+      cat "/sys/fs/cgroup$cgroup/cpu.max"
+      printf 'pids.max='
+      cat "/sys/fs/cgroup$cgroup/pids.max"
     `
     const { result } = runConfined(sandbox, inspectLimits, { mode: 'read-only', workspaceRoot: wsA })
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('dsh-bwrap-tenant_a')
     expect(result.stdout).toContain('memory.max=268435456')
     expect(result.stdout).toContain('memory.swap.max=0')
+    expect(result.stdout).toContain('cpu.max=100000 100000')
+    expect(result.stdout).toContain('pids.max=64')
   })
 })
