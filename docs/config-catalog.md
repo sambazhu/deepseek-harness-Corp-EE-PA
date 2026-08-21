@@ -1671,18 +1671,18 @@ export interface HardeningConfig {
 export interface SystemdRunConfig {
   /** Use `systemd-run --user` (the per-user manager) instead of the system manager. Default false. */
   user?: boolean
-  /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
+  /** Finite `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
   memoryMax?: string
-  /** `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
+  /** Finite `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
   memorySwapMax?: string
-  /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
+  /** Finite `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
   cpuQuota?: string
-  /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
+  /** Finite `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
   tasksMax?: string
 }
 ```
 
-Source: [`packages/sandbox/sandbox-local/src/index.ts:53`](../packages/sandbox/sandbox-local/src/index.ts)
+Source: [`packages/sandbox/sandbox-local/src/index.ts:54`](../packages/sandbox/sandbox-local/src/index.ts)
 
 <a id="deepseek-aidsh-sandbox-policy"></a>
 

@@ -22,9 +22,10 @@
  * rung for multi-tenant hosts: every confinement unshares the network
  * namespace, clears the environment to a validated whitelist, masks the
  * tenant root (sibling workspaces invisible) plus configured host paths, and
- * may run inside a transient systemd scope with resource ceilings. The chain
- * collapses to bwrap and its probe runs the production prefix, so an
- * unusable hardened profile fails closed at selection.
+ * may run inside a transient systemd scope with resource ceilings whose
+ * cgroup v2 files are checked before the runner starts. The chain collapses
+ * to bwrap and its probe runs the production prefix, so an unusable hardened
+ * profile fails closed at selection.
  * @module @deepseek-ai/dsh-sandbox-local
  */
 
@@ -126,13 +127,13 @@ export interface HardeningConfig {
 export interface SystemdRunConfig {
   /** Use `systemd-run --user` (the per-user manager) instead of the system manager. Default false. */
   user?: boolean
-  /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
+  /** Finite `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
   memoryMax?: string
-  /** `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
+  /** Finite `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
   memorySwapMax?: string
-  /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
+  /** Finite `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
   cpuQuota?: string
-  /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
+  /** Finite `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
   tasksMax?: string
 }
 
@@ -378,6 +379,9 @@ function validateHardening(hardening: HardeningConfig): ResolvedHardening {
     if (value !== '' && /[\r\n]/u.test(value)) {
       throw new Error(`sandbox-local: hardening.systemdRun.${field} must be a single-line value`)
     }
+    if (value.trim().toLowerCase() === 'infinity') {
+      throw new Error(`sandbox-local: hardening.systemdRun.${field} must be a finite ceiling; leave it empty to disable`)
+    }
   }
   const envBase: BwrapHardeningEnv[] = []
   for (const name of envWhitelist) {
@@ -458,8 +462,53 @@ const RUNNER_FAILURE_RULES = {
  * task failure. Deadlines are deliberately absent: executors own timeouts.
  */
 const SYSTEMD_RUN_FAILURE_RULE = {
-  fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'],
+  fatalSignatures: [
+    'systemd-run: ',
+    'failed to start transient',
+    'failed to create scope',
+    'failed to connect to bus',
+    'dsh-systemd-scope-check: ',
+  ],
 } as const satisfies RunnerFailureRule
+
+/**
+ * Runs inside each transient scope before its sandbox runner. The kernel
+ * cgroup files, not systemd's accepted property values, are authoritative:
+ * a missing controller or an unlimited value means the configured ceiling
+ * is not enforced, so the tenant command must not start.
+ */
+const SYSTEMD_SCOPE_CHECK_SCRIPT = String.raw`
+fail() {
+  printf '%s\n' "dsh-systemd-scope-check: $1" >&2
+  exit 125
+}
+
+cgroup_path=
+while IFS=: read -r hierarchy controllers path; do
+  if [ "$hierarchy" = 0 ]; then
+    cgroup_path=$path
+    break
+  fi
+done < /proc/self/cgroup
+[ -n "$cgroup_path" ] || fail "unified cgroup path is unavailable"
+cgroup_root="/sys/fs/cgroup$cgroup_path"
+
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+  [ "$#" -ge 2 ] || fail "invalid controller check arguments"
+  property=$1
+  file=$2
+  shift 2
+  target="$cgroup_root/$file"
+  [ -r "$target" ] || fail "$property is configured but $file is unavailable"
+  IFS= read -r value < "$target" || fail "$property cannot read $file"
+  [ -n "$value" ] || fail "$property produced an empty $file"
+  [ "${'$'}{value%% *}" != max ] || fail "$property is configured but $file is unlimited"
+done
+[ "${'$'}{1:-}" = "--" ] || fail "runner separator is missing"
+shift
+[ "$#" -gt 0 ] || fail "runner argv is missing"
+exec "$@"
+`.trim()
 
 /**
  * Local process-sandbox provider. Registers as `ctx.sandbox`. Caches the
@@ -668,6 +717,12 @@ export class LocalSandboxProvider extends SandboxProvider {
     if (run.cpuQuota !== '') args.push('--property', `CPUQuota=${run.cpuQuota}`)
     if (run.tasksMax !== '') args.push('--property', `TasksMax=${run.tasksMax}`)
     args.push('--unit', `dsh-bwrap-${hardened.tenantId}-${process.pid}-${++this.systemdUnitCounter}`)
+    args.push('/bin/sh', '-c', SYSTEMD_SCOPE_CHECK_SCRIPT, 'dsh-systemd-scope-check')
+    if (run.memoryMax !== '') args.push('MemoryMax', 'memory.max')
+    if (run.memorySwapMax !== '') args.push('MemorySwapMax', 'memory.swap.max')
+    if (run.cpuQuota !== '') args.push('CPUQuota', 'cpu.max')
+    if (run.tasksMax !== '') args.push('TasksMax', 'pids.max')
+    args.push('--')
     return args
   }
 

@@ -7,7 +7,8 @@
  * are all exercised through the real `confine()` path.
  */
 
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -61,6 +62,15 @@ function fakeSeatbeltExec(status: number): string {
 
 /** The seatbelt read-only profile — every seatbelt profile starts with these forms. */
 const SEATBELT_RO_PROFILE = '(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null"))'
+
+/** Pin the in-scope cgroup verifier and return the wrapped runner's index. */
+function expectSystemdScopeCheck(argv: readonly string[], start: number, checks: readonly string[]): number {
+  expect(argv.slice(start, start + 4)).toEqual([
+    '/bin/sh', '-c', expect.stringContaining('dsh-systemd-scope-check: '), 'dsh-systemd-scope-check',
+  ])
+  expect(argv.slice(start + 4, start + 5 + checks.length)).toEqual([...checks, '--'])
+  return start + 5 + checks.length
+}
 
 describe('profile dialects', () => {
   it('bwrap read-only: whole tree read-only with fresh /dev and /proc, no writable mounts', () => {
@@ -186,6 +196,7 @@ describe('hardening config validation', () => {
     ['envValues owning a provider env', { tenantRoot: tenants, envValues: { USER: 'x' } }, /provider-owned/],
     ['multi-line scope property', { tenantRoot: tenants, systemdRun: { memoryMax: '2G\n3G' } }, /single-line/],
     ['multi-line swap property', { tenantRoot: tenants, systemdRun: { memorySwapMax: '0\n1G' } }, /single-line/],
+    ['unlimited scope property', { tenantRoot: tenants, systemdRun: { cpuQuota: ' infinity ' } }, /finite ceiling/],
   ])('rejects %s', async (_name, hardening, message) => {
     await expect(setup({ hardening })).rejects.toThrow(message)
   })
@@ -302,10 +313,23 @@ describe('hardened confine', () => {
     ])
     expect(confined.argv[10]).toBe('--unit')
     expect(confined.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
-    expect(confined.argv[12]).toBe('bwrap')
+    const bwrapIndex = expectSystemdScopeCheck(confined.argv, 12, [
+      'MemoryMax', 'memory.max',
+      'MemorySwapMax', 'memory.swap.max',
+      'CPUQuota', 'cpu.max',
+    ])
+    expect(confined.argv[bwrapIndex]).toBe('bwrap')
     expect(confined.runnerFailureRules).toEqual([
       { fatalSignatures: ['bwrap: '] },
-      { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
+      {
+        fatalSignatures: [
+          'systemd-run: ',
+          'failed to start transient',
+          'failed to create scope',
+          'failed to connect to bus',
+          'dsh-systemd-scope-check: ',
+        ],
+      },
     ])
     // Concurrent scopes never collide on a unit name.
     const second = sandbox.confine(['true'], RO_A)
@@ -328,7 +352,8 @@ describe('hardened confine', () => {
     ])
     expect(probeArgv[6]).toBe('--unit')
     expect(probeArgv[7]).toMatch(new RegExp(`^dsh-bwrap-probe-${process.pid}-1$`))
-    expect(probeArgv.slice(8)).toEqual([
+    const bwrapIndex = expectSystemdScopeCheck(probeArgv, 8, ['TasksMax', 'pids.max'])
+    expect(probeArgv.slice(bwrapIndex)).toEqual([
       'bwrap',
       ...bwrapProfileArgs({ mode: 'read-only', workspaceRoot: tenants }, {
         tenantRoot: tenants,
@@ -352,7 +377,26 @@ describe('hardened confine', () => {
     expect(confined.argv.slice(0, 6)).toEqual(['systemd-run', '--quiet', '--scope', '--collect', '--user', '--property'])
     expect(confined.argv[6]).toBe('TasksMax=512')
     expect(confined.argv[8]).toMatch(/^dsh-bwrap-tenant_a-/)
-    expect(confined.argv[9]).toBe('bwrap')
+    const bwrapIndex = expectSystemdScopeCheck(confined.argv, 9, ['TasksMax', 'pids.max'])
+    expect(confined.argv[bwrapIndex]).toBe('bwrap')
+  })
+
+  it('the in-scope verifier fails before its runner when a configured controller file is absent', async () => {
+    const { sandbox } = await setup({
+      hardening: { tenantRoot: tenants, systemdRun: { tasksMax: '8' } },
+    }, { platform: 'linux', probeBwrap: () => true })
+    const confined = sandbox.confine(['true'], RO_A)
+    const checkIndex = confined.argv.indexOf('/bin/sh')
+    const script = confined.argv[checkIndex + 2] as string
+    const marker = join(mkdtempSync(join(tmpdir(), 'dsh-scope-check-')), 'runner-started')
+    const result = spawnSync('/bin/sh', [
+      '-c', script, 'dsh-systemd-scope-check',
+      'MissingController', 'dsh-controller-does-not-exist',
+      '--', '/usr/bin/touch', marker,
+    ], { encoding: 'utf8' })
+    expect(result.status).toBe(125)
+    expect(result.stderr).toContain('dsh-systemd-scope-check: ')
+    expect(existsSync(marker)).toBe(false)
   })
 
   it('composes with runnerCommand: the operator runner under the scope prefix, hardened profile, merged failure dialects', async () => {
@@ -364,7 +408,8 @@ describe('hardened confine', () => {
     }, { platform: 'linux', probeBwrap })
     const confined = sandbox.confine(['true'], WW_A)
     expect(confined.argv.slice(0, 6)).toEqual(['systemd-run', '--quiet', '--scope', '--collect', '--property', 'TasksMax=8'])
-    expect(confined.argv[8]).toBe('fake-runner')
+    const runnerIndex = expectSystemdScopeCheck(confined.argv, 8, ['TasksMax', 'pids.max'])
+    expect(confined.argv[runnerIndex]).toBe('fake-runner')
     expect(confined.argv).toContain('--unshare-net')
     expect(confined.argv).toContain('--unshare-user')
     expect(confined.argv).toContain('--unshare-pid')
@@ -374,7 +419,15 @@ describe('hardened confine', () => {
     expect(confined.enforcement).toBe('full')
     expect(confined.runnerFailureRules).toEqual([
       { fatalSignatures: ['fake-runner: refused'] },
-      { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
+      {
+        fatalSignatures: [
+          'systemd-run: ',
+          'failed to start transient',
+          'failed to create scope',
+          'failed to connect to bus',
+          'dsh-systemd-scope-check: ',
+        ],
+      },
     ])
     expect(probeBwrap).not.toHaveBeenCalled()
   })
