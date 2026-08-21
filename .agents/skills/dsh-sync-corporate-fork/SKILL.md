@@ -53,4 +53,6 @@ Stop publication when a remote OID moved, a conflict lacks an owning-source reso
 
 Deploy the exact candidate OID, not a moving branch name. Record the OID, upstream release, Node and pnpm versions, deployment profile, relevant host isolation capabilities, and sanitized check results. Exercise startup and upgrade, real provider paths, persistence and restart, concurrent employees, cross-tenant file/process/environment/credential isolation, resource ceilings, failure behavior, and rollback.
 
+When the candidate changes Linux sandboxing or multi-tenant hardening, run the repository's focused live suite exactly as `pnpm run test:e2e packages/sandbox/sandbox-local/tests/bwrap.e2e.ts` and require every case to execute rather than skip. Do not insert `--` before the file path: the current script would pass it through to Vitest and lose the intended single-file selection.
+
 A failed live check leaves the candidate untagged and `corp/integration` available for repair. After every required live check passes, create and push a `corp-verified-<date>.<sequence>` tag at the tested OID and verify the remote tag target.
