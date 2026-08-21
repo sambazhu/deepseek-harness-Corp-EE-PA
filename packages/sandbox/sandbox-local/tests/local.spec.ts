@@ -115,10 +115,11 @@ describe('hardened bwrap profile dialect', () => {
     env,
   })
 
-  it('read-only: net unshared, env cleared to the exact pairs, tenant root and mask paths mounted before the read-only workspace re-bind', () => {
+  it('read-only: user/PID/net namespaces isolated, capabilities dropped, env cleared, and sibling paths masked', () => {
     const env = [{ name: 'PATH', value: '/usr/bin' }, { name: 'HOME', value: '/ws' }, { name: 'USER', value: 'tenant_a' }, { name: 'TMPDIR', value: '/tmp' }]
     expect(bwrapProfileArgs(RO, hardening(env))).toEqual([
-      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--ro-bind', '/', '/', '--unshare-user', '--unshare-pid', '--cap-drop', 'ALL',
+      '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
       '--unshare-net',
       '--clearenv',
       '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/ws', '--setenv', 'USER', 'tenant_a', '--setenv', 'TMPDIR', '/tmp',
@@ -131,7 +132,8 @@ describe('hardened bwrap profile dialect', () => {
 
   it('workspace-write: the bind comes AFTER the tenant-root tmpfs but BEFORE its remount — bwrap mkdirs the destination in the still-writable tmpfs', () => {
     expect(bwrapProfileArgs(WW, hardening([]))).toEqual([
-      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--ro-bind', '/', '/', '--unshare-user', '--unshare-pid', '--cap-drop', 'ALL',
+      '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
       '--unshare-net',
       '--clearenv',
       '--tmpfs', '/tenants',
@@ -143,7 +145,8 @@ describe('hardened bwrap profile dialect', () => {
 
   it('unshareNet false drops only the network flag; empty maskPaths and env stay minimal', () => {
     expect(bwrapProfileArgs(RO, { tenantRoot: '/tenants', maskPaths: [], unshareNet: false, env: [] })).toEqual([
-      '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
+      '--ro-bind', '/', '/', '--unshare-user', '--unshare-pid', '--cap-drop', 'ALL',
+      '--dev', '/dev', '--proc', '/proc', '--die-with-parent',
       '--clearenv',
       '--tmpfs', '/tenants',
       '--ro-bind', '/ws', '/ws',
@@ -182,6 +185,7 @@ describe('hardening config validation', () => {
     ['envValues overlapping the whitelist', { tenantRoot: tenants, envWhitelist: ['LANG'], envValues: { LANG: 'C' } }, /also appears in envWhitelist/],
     ['envValues owning a provider env', { tenantRoot: tenants, envValues: { USER: 'x' } }, /provider-owned/],
     ['multi-line scope property', { tenantRoot: tenants, systemdRun: { memoryMax: '2G\n3G' } }, /single-line/],
+    ['multi-line swap property', { tenantRoot: tenants, systemdRun: { memorySwapMax: '0\n1G' } }, /single-line/],
   ])('rejects %s', async (_name, hardening, message) => {
     await expect(setup({ hardening })).rejects.toThrow(message)
   })
@@ -289,23 +293,23 @@ describe('hardened confine', () => {
 
   it('wraps in a transient scope when a ceiling is set: quiet, collected, unit named per tenant, EROFS dialect plus the scope failure rule', async () => {
     const { sandbox } = await setup({
-      hardening: { tenantRoot: tenants, systemdRun: { memoryMax: '256M', cpuQuota: '50%' } },
+      hardening: { tenantRoot: tenants, systemdRun: { memoryMax: '256M', memorySwapMax: '0', cpuQuota: '50%' } },
     }, { platform: 'linux', probeBwrap: () => true })
     const confined = sandbox.confine(['true'], WW_A)
-    expect(confined.argv.slice(0, 8)).toEqual([
+    expect(confined.argv.slice(0, 10)).toEqual([
       'systemd-run', '--quiet', '--scope', '--collect',
-      '--property', 'MemoryMax=256M', '--property', 'CPUQuota=50%',
+      '--property', 'MemoryMax=256M', '--property', 'MemorySwapMax=0', '--property', 'CPUQuota=50%',
     ])
-    expect(confined.argv[8]).toBe('--unit')
-    expect(confined.argv[9]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
-    expect(confined.argv[10]).toBe('bwrap')
+    expect(confined.argv[10]).toBe('--unit')
+    expect(confined.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-1$`))
+    expect(confined.argv[12]).toBe('bwrap')
     expect(confined.runnerFailureRules).toEqual([
       { fatalSignatures: ['bwrap: '] },
       { fatalSignatures: ['systemd-run: ', 'failed to start transient', 'failed to create scope', 'failed to connect to bus'] },
     ])
     // Concurrent scopes never collide on a unit name.
     const second = sandbox.confine(['true'], RO_A)
-    expect(second.argv[9]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-2$`))
+    expect(second.argv[11]).toMatch(new RegExp(`^dsh-bwrap-tenant_a-${process.pid}-2$`))
   })
 
   it('builds the hardened bwrap probe with the production scope, profile, and synthetic tenant environment', async () => {
@@ -362,6 +366,9 @@ describe('hardened confine', () => {
     expect(confined.argv.slice(0, 6)).toEqual(['systemd-run', '--quiet', '--scope', '--collect', '--property', 'TasksMax=8'])
     expect(confined.argv[8]).toBe('fake-runner')
     expect(confined.argv).toContain('--unshare-net')
+    expect(confined.argv).toContain('--unshare-user')
+    expect(confined.argv).toContain('--unshare-pid')
+    expect(confined.argv).toContain('ALL')
     expect(confined.argv).toContain('--clearenv')
     expect(confined.argv.slice(-2)).toEqual(['--', 'true'])
     expect(confined.enforcement).toBe('full')

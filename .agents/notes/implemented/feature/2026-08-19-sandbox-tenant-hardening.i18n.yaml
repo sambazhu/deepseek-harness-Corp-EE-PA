@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-19-sandbox-tenant-hardening.md
-2026-08-19-sandbox-tenant-hardening.md: 7e33c9324d090caf46a3067120bac104a79da9c9
-2026-08-19-sandbox-tenant-hardening.zh.md: 2057dd6f0e5c109169110bc26ea9076d3e9d3ccd
+2026-08-19-sandbox-tenant-hardening.md: 259ff8fc96446d9951708d7e89db8769b71b4c8a
+2026-08-19-sandbox-tenant-hardening.zh.md: e95883d0cad3afb2336a5349ec34034a9e3dd9d8

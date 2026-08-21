@@ -47,14 +47,23 @@ export interface BwrapHardening {
  * @returns profile arguments before the trailing separator and command argv.
  */
 export function bwrapProfileArgs(policy: SandboxPolicy, hardening?: BwrapHardening): string[] {
-  const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--die-with-parent']
+  const args = ['--ro-bind', '/', '/']
   if (hardening === undefined) {
+    args.push('--dev', '/dev', '--proc', '/proc', '--die-with-parent')
     if (policy.mode === 'workspace-write') {
       args.push('--tmpfs', '/tmp')
       args.push('--bind', policy.workspaceRoot, policy.workspaceRoot)
     }
     return args
   }
+  args.push(
+    '--unshare-user',
+    '--unshare-pid',
+    '--cap-drop', 'ALL',
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--die-with-parent',
+  )
   if (hardening.unshareNet) args.push('--unshare-net')
   // --clearenv must precede every --setenv: the pairs below are the whole
   // surviving environment, nothing leaks around them.

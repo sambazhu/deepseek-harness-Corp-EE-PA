@@ -20,6 +20,7 @@
             tenantRoot: !!js process.env.DSH_SNAPSHOT_TENANT_ROOT
             systemdRun:
               memoryMax: 256M
+              memorySwapMax: '0'
       - id: acp-agent
         name: '@deepseek-ai/dsh-acp-demo'
         config:
