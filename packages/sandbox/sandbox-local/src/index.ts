@@ -128,6 +128,8 @@ export interface SystemdRunConfig {
   user?: boolean
   /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
   memoryMax?: string
+  /** `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
+  memorySwapMax?: string
   /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
   cpuQuota?: string
   /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */
@@ -366,7 +368,13 @@ function validateHardening(hardening: HardeningConfig): ResolvedHardening {
     }
   }
   const run = hardening.systemdRun as Required<SystemdRunConfig>
-  for (const [field, value] of [['memoryMax', run.memoryMax], ['cpuQuota', run.cpuQuota], ['tasksMax', run.tasksMax]] as const) {
+  const scopeProperties = [
+    ['memoryMax', run.memoryMax],
+    ['memorySwapMax', run.memorySwapMax],
+    ['cpuQuota', run.cpuQuota],
+    ['tasksMax', run.tasksMax],
+  ] as const
+  for (const [field, value] of scopeProperties) {
     if (value !== '' && /[\r\n]/u.test(value)) {
       throw new Error(`sandbox-local: hardening.systemdRun.${field} must be a single-line value`)
     }
@@ -398,7 +406,7 @@ function isUnconfiguredHardening(hardening: HardeningConfig): boolean {
     && Object.keys(hardening.envValues ?? {}).length === 0
     && hardening.unshareNet !== false
     && hardening.tenantIdPattern === DEFAULT_TENANT_ID_PATTERN
-    && !run.user && run.memoryMax === '' && run.cpuQuota === '' && run.tasksMax === ''
+    && !run.user && run.memoryMax === '' && run.memorySwapMax === '' && run.cpuQuota === '' && run.tasksMax === ''
 }
 
 /**
@@ -477,6 +485,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       systemdRun: z.object({
         user: z.boolean().default(false),
         memoryMax: z.string().default(''),
+        memorySwapMax: z.string().default(''),
         cpuQuota: z.string().default(''),
         tasksMax: z.string().default(''),
       }),
@@ -492,7 +501,7 @@ export class LocalSandboxProvider extends SandboxProvider {
   /** Validated deployment hardening; undefined = off (byte-identical legacy profiles). */
   private readonly hardening: ResolvedHardening | undefined
   /** Validated transient-scope ceilings; undefined = no systemd-run wrap. */
-  private readonly systemdRun: { user: boolean; memoryMax: string; cpuQuota: string; tasksMax: string } | undefined
+  private readonly systemdRun: Required<SystemdRunConfig> | undefined
   /** Monotonic scope-unit discriminator: concurrent scopes must never collide on a unit name. */
   private systemdUnitCounter = 0
   /** Cached chain verdict; undefined until the first confined wrap needs it. */
@@ -638,7 +647,8 @@ export class LocalSandboxProvider extends SandboxProvider {
   /** Whether the systemd-run wrap is configured with at least one ceiling (prefix and failure rule appear together). */
   private systemdQuotaActive(): boolean {
     const run = this.systemdRun
-    return run !== undefined && (run.memoryMax !== '' || run.cpuQuota !== '' || run.tasksMax !== '')
+    return run !== undefined
+      && (run.memoryMax !== '' || run.memorySwapMax !== '' || run.cpuQuota !== '' || run.tasksMax !== '')
   }
 
   /**
@@ -654,6 +664,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     const args = ['systemd-run', '--quiet', '--scope', '--collect']
     if (run.user) args.push('--user')
     if (run.memoryMax !== '') args.push('--property', `MemoryMax=${run.memoryMax}`)
+    if (run.memorySwapMax !== '') args.push('--property', `MemorySwapMax=${run.memorySwapMax}`)
     if (run.cpuQuota !== '') args.push('--property', `CPUQuota=${run.cpuQuota}`)
     if (run.tasksMax !== '') args.push('--property', `TasksMax=${run.tasksMax}`)
     args.push('--unit', `dsh-bwrap-${hardened.tenantId}-${process.pid}-${++this.systemdUnitCounter}`)

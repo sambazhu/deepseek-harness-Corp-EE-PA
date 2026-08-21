@@ -1675,6 +1675,8 @@ export interface SystemdRunConfig {
   user?: boolean
   /** `MemoryMax` scope property value (e.g. `2G`); empty leaves it unset. */
   memoryMax?: string
+  /** `MemorySwapMax` scope property value (e.g. `0`); empty leaves it unset. */
+  memorySwapMax?: string
   /** `CPUQuota` scope property value (e.g. `50%`); empty leaves it unset. */
   cpuQuota?: string
   /** `TasksMax` scope property value (e.g. `512`); empty leaves it unset. */

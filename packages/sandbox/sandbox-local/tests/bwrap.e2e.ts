@@ -148,6 +148,21 @@ describe.skipIf(!bwrapUsable)('sandbox-local: hardened bwrap confinement', () =>
     expect(readFileSync(join(wsB, 'marker.txt'), 'utf8')).toBe('tenant-b-secret')
   })
 
+  it('keeps sibling tenants unreachable through procfs process roots', async () => {
+    const { tenants, wsA } = await tenantLayout()
+    const wsB = join(tenants, 'tenant_b', 'workspace')
+    await mkdir(wsB, { recursive: true })
+    writeFileSync(join(wsB, 'marker.txt'), 'tenant-b-secret')
+    const sandbox = await hardenedProvider({ tenantRoot: tenants })
+    const { result } = runConfined(
+      sandbox,
+      `cat /proc/1/root${join(wsB, 'marker.txt')}`,
+      { mode: 'read-only', workspaceRoot: wsA },
+    )
+    expect(result.status).not.toBe(0)
+    expect(result.stdout).not.toContain('tenant-b-secret')
+  })
+
   it('unshares the network: a LIVE host loopback listener is unreachable from the sandbox', async () => {
     // The live listener is the discriminator: without the namespace a
     // connection would succeed like the unconfined control.
@@ -213,9 +228,22 @@ describe.skipIf(!bwrapUsable)('sandbox-local: hardened bwrap confinement', () =>
 
   it.skipIf(!quotaUsable)('runs inside a per-tenant transient systemd scope with the configured ceilings', async () => {
     const { tenants, wsA } = await tenantLayout()
-    const sandbox = await hardenedProvider({ tenantRoot: tenants, systemdRun: { memoryMax: '256M', tasksMax: '64' } })
-    const { result } = runConfined(sandbox, 'cat /proc/self/cgroup', { mode: 'read-only', workspaceRoot: wsA })
+    const sandbox = await hardenedProvider({
+      tenantRoot: tenants,
+      systemdRun: { memoryMax: '256M', memorySwapMax: '0', tasksMax: '64' },
+    })
+    const inspectLimits = String.raw`
+      cgroup=$(awk -F: '$1 == "0" { print $3 }' /proc/self/cgroup)
+      cat /proc/self/cgroup
+      printf 'memory.max='
+      cat "/sys/fs/cgroup$cgroup/memory.max"
+      printf 'memory.swap.max='
+      cat "/sys/fs/cgroup$cgroup/memory.swap.max"
+    `
+    const { result } = runConfined(sandbox, inspectLimits, { mode: 'read-only', workspaceRoot: wsA })
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('dsh-bwrap-tenant_a')
+    expect(result.stdout).toContain('memory.max=268435456')
+    expect(result.stdout).toContain('memory.swap.max=0')
   })
 })
