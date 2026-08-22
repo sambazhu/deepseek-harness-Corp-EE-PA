@@ -587,6 +587,30 @@ export interface Config {
 
 Source: [`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
 
+<a id="deepseek-aidsh-enterprise-auth-ums"></a>
+
+## `@deepseek-ai/dsh-enterprise-auth-ums`
+
+Requires: `credentials`
+
+```ts config-catalog
+/** UMS provider configuration. */
+export interface Config {
+  /** UMS gateway origin, including the gateway port. */
+  baseURL: string
+  /** Stable deployment-local identity provider id. */
+  providerId?: string
+  /** UMS application client id. */
+  clientId: string
+  /** Credential reference resolving the UMS client secret. */
+  clientSecretRef?: string
+  /** Complete UMS request deadline in milliseconds. */
+  timeoutMs?: number
+}
+```
+
+Source: [`packages/corp/enterprise-auth-ums/src/index.ts:15`](../packages/corp/enterprise-auth-ums/src/index.ts)
+
 <a id="deepseek-aidsh-enterprise-directory-sqlite"></a>
 
 ## `@deepseek-ai/dsh-enterprise-directory-sqlite`
@@ -606,7 +630,27 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:39`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:40`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-web-auth"></a>
+
+## `@deepseek-ai/dsh-enterprise-web-auth`
+
+Requires: `enterpriseAuth` · `enterpriseDirectory` · `webServer`
+
+```ts config-catalog
+/** Enterprise Web authentication configuration. */
+export interface Config {
+  /** Whether a first successful UMS login atomically provisions an employee. */
+  provisionUnknownEmployees?: boolean
+  /** Maximum local Web login lifetime in seconds, also capped by the UMS grant. */
+  sessionMaxAgeSeconds?: number
+  /** Whether the browser cookie carries the Secure attribute. */
+  secureCookie?: boolean
+}
+```
+
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:24`](../packages/corp/enterprise-web-auth/src/index.ts)
 
 <a id="deepseek-aidsh-experimental-agent-team"></a>
 
@@ -884,7 +928,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/webserver/src/index.ts:45`](../packages/host/webserver/src/index.ts)
+Source: [`packages/host/webserver/src/index.ts:51`](../packages/host/webserver/src/index.ts)
 
 <a id="deepseek-aidsh-invariants"></a>
 
@@ -3380,6 +3424,7 @@ Abstract service classes — a deployment loads a concrete implementation packag
 - `@deepseek-ai/dsh-code-runtime` — abstract `CodeRuntime` ([`packages/code-runtime/code-runtime/src/index.ts`](../packages/code-runtime/code-runtime/src/index.ts))
 - `@deepseek-ai/dsh-compaction` — abstract `CompactionEngine` ([`packages/compaction/compaction/src/index.ts`](../packages/compaction/compaction/src/index.ts))
 - `@deepseek-ai/dsh-credentials` — abstract `CredentialProvider` ([`packages/credentials/credentials/src/index.ts`](../packages/credentials/credentials/src/index.ts))
+- `@deepseek-ai/dsh-enterprise-auth` — abstract `EnterpriseAuthenticationProvider` ([`packages/corp/enterprise-auth/src/index.ts`](../packages/corp/enterprise-auth/src/index.ts))
 - `@deepseek-ai/dsh-enterprise-directory` — abstract `EnterpriseDirectory` ([`packages/corp/enterprise-directory/src/index.ts`](../packages/corp/enterprise-directory/src/index.ts))
 - `@deepseek-ai/dsh-file-reference` — abstract `FileReferenceService` ([`packages/context/file-reference/src/index.ts`](../packages/context/file-reference/src/index.ts))
 - `@deepseek-ai/dsh-fs` — abstract `FileSystem` ([`packages/fs/fs/src/index.ts`](../packages/fs/fs/src/index.ts))

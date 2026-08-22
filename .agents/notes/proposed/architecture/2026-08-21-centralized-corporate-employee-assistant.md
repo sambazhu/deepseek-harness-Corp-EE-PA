@@ -23,7 +23,7 @@ The first deployment is one Linux Host process with SQLite-backed corporate stat
 | Object | Identity and responsibility |
 |---|---|
 | `Employee` | One opaque branded `employeeId`, lifecycle status, and non-authoritative display metadata. External account identifiers never become paths or Session ids. |
-| `IdentityBinding` | A unique binding from an enterprise SSO subject or WeCom bot/user tuple to one `employeeId`. |
+| `IdentityBinding` | A unique binding from the stable UMS login `data.id` or WeCom bot/user tuple to one `employeeId`. |
 | `AssistantProfile` | An administrator-owned product profile that selects one Harness preset, one model policy, tool policy, and channel presentation. |
 | `BotBinding` | One configured WeCom AI bot and secret reference mapped to one `AssistantProfile`; the secret remains administrator-owned. |
 | `EmployeeAssistant` | One employee's assignment to an `AssistantProfile`, with the employee workspace and active extension revision. It is a logical aggregate, not a permanently running Agent process. |
@@ -38,7 +38,7 @@ Web and WeCom identities converge on `employeeId` but keep separate `Conversatio
 
 The corporate code uses the repository's Service Definition / Service Provider / Consumer pattern:
 
-- `corp/enterprise-identity` defines opaque internal ids, external identity tuples, and authenticated principal values. An enterprise SSO provider resolves the Web principal, and the WeCom adapter resolves the bot/user tuple through the same directory.
+- `corp/enterprise-identity` defines opaque internal ids, external identity tuples, and authenticated principal values. `corp/enterprise-auth` defines the authentication seam, `corp/enterprise-auth-ums` implements the UMS password grant, and `corp/enterprise-web-auth` owns opaque server-side browser sessions and request guards. The WeCom adapter resolves the bot/user tuple through the same directory.
 - `corp/enterprise-directory` defines employee, identity-binding, assistant-assignment, and Session-ownership operations; `corp/enterprise-directory-sqlite` provides them from a separate corporate database and grows bot bindings, conversation bindings, inbound receipts, extension revisions, and administrative roles with their delivery phases.
 - `corp/enterprise-conversation` is the only Consumer allowed to create, resume, prompt, cancel, list, inspect, or export employee Sessions. It derives employee authority from a trusted channel principal rather than accepting an `employeeId` from a browser payload.
 - `corp/channel-wecom` owns the official [WeCom AI bot long-connection SDK](https://github.com/WecomTeam/aibot-node-sdk), connection health, frame acknowledgement, deduplication admission, reply transport, and channel-specific errors.
@@ -56,7 +56,9 @@ The target registration chain is `agent/session → employee extension revision 
 
 The canonical workspace is `/data/dsh/tenants/<employeeId>/workspace`, where the opaque id satisfies the hardened tenant-id pattern. Web and WeCom share this workspace. Spawned commands continue through the existing hardened bwrap profile, while Host-side Session, attachment, credential, skill, MCP, and administrative APIs receive separate ownership checks.
 
-The Web gateway obtains its principal from the enterprise SSO integration and never trusts an employee id, workspace path, Session id, or role supplied without server-side resolution. The existing local Models and credentials administration surfaces become administrator-only; an employee sees only the profile and model choices that the assigned `AssistantProfile` permits.
+The Web gateway submits the employee's account and password directly to the configured UMS gateway. It uses the permanently stable login response `data.id`, which matches the personnel-query id, as the external subject and atomically creates the first internal employee binding when configured. The UMS access token stays inside the server-side login grant and is used only for logout in the first version; token refresh and OA browser login are deferred. UAT and PROD gateway addresses are deployment values, and UMS errors retain their original code and message until a stable mapping is supplied.
+
+The Web gateway never trusts an employee id, workspace path, Session id, or role supplied without server-side resolution. Its process-local opaque cookie session gates HTTP and upgrade dispatch and rechecks active employee state on every request. Authentication alone does not make the existing personal `/api` employee-resource-aware; the corporate conversation gateway must replace that surface before production employee access. The existing local Models and credentials administration surfaces become administrator-only; an employee sees only the profile and model choices that the assigned `AssistantProfile` permits.
 
 ## Conversation routing
 
@@ -97,7 +99,7 @@ The deployment configuration names the enterprise SSO provider, market base URL 
 Development follows the [corporate fork integration decision](../../implemented/process/2026-08-20-corporate-fork-upstream-integration.md): product code is never developed on `corp/integration`, and each live validation names an exact integration OID.
 
 1. `feat/corp-platform-foundation` adds branded corporate identities, the SQLite directory, ownership reservations, conversation service, and non-Web service tests.
-2. `feat/corp-web-tenant-auth` adds enterprise SSO, employee-owned Web workspaces and Sessions, employee/admin API authorization, and employee-safe settings surfaces.
+2. `feat/corp-web-ums-password-auth` first adds UMS password authentication, stable subject binding, and guarded server-side Web login sessions. The same delivery phase then adds employee-owned Web workspaces and Sessions, employee/admin API authorization, and employee-safe settings surfaces before production exposure.
 3. `feat/wecom-channel` adds one or more private-chat Bot connections, durable receipts, queueing, replies, reconnect handling, and channel diagnostics.
 4. `feat/employee-extension-market` adds the internal MCP and skill catalogs, employee installations, credential references, versioned scope composition, and health projection.
 5. `feat/corp-admin-console` adds employee, assignment, Agent status, Session status, extension health, and operator actions without depending on conversation-content access.

@@ -48,6 +48,17 @@ describe('SQLite enterprise directory', () => {
     await expect(store.resolvePrincipal(subject)).rejects.toMatchObject({ code: 'disabled' })
   })
 
+  it('atomically provisions an unknown authenticated subject and reuses its employee', async () => {
+    const store = await directory()
+    const subject = enterpriseIdentitySubject('ums', '1382279592932413440')
+    const first = await store.resolveOrProvisionPrincipal({ subject, displayName: 'Employee U' })
+    const second = await store.resolveOrProvisionPrincipal({ subject, displayName: 'Ignored Rename' })
+
+    expect(second).toEqual(first)
+    await store.setEmployeeStatus(first.employeeId, 'disabled')
+    await expect(store.resolveOrProvisionPrincipal({ subject })).rejects.toMatchObject({ code: 'disabled' })
+  })
+
   it('derives the canonical workspace and snapshots composition in ownership', async () => {
     const store = await directory()
     const employee = await store.createEmployee()

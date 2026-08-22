@@ -23,7 +23,7 @@ ACP 和 SDK server 不能提供所需的产品生命周期。ACP 会话归属于
 | 对象 | 身份与职责 |
 |---|---|
 | `Employee` | 一个不透明的 branded `employeeId`、生命周期状态和非权威展示元数据。外部账号标识永远不成为路径或 Session id。 |
-| `IdentityBinding` | 从企业统一认证主体或企业微信 bot/用户二元组到一个 `employeeId` 的唯一绑定。 |
+| `IdentityBinding` | 从永久稳定的 UMS 登录 `data.id` 或企业微信 bot/用户二元组到一个 `employeeId` 的唯一绑定。 |
 | `AssistantProfile` | 管理员拥有的产品 profile，选择一个 Harness preset、一项模型策略、工具策略和渠道展示方式。 |
 | `BotBinding` | 一个已配置的企业微信 AI 机器人及其凭据引用，映射到一个 `AssistantProfile`；凭据始终归管理员所有。 |
 | `EmployeeAssistant` | 一名员工到一个 `AssistantProfile` 的分配，包含员工工作区和当前扩展修订。它是逻辑聚合，而不是永久运行的 agent 进程。 |
@@ -38,7 +38,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 企业代码采用仓库的 Service Definition / Service Provider / Consumer 模式：
 
-- `corp/enterprise-identity` 定义不透明内部 id、外部身份二元组和认证主体值。企业统一认证提供方解析 Web 主体，企业微信适配器通过同一目录解析 bot/用户二元组。
+- `corp/enterprise-identity` 定义不透明内部 id、外部身份二元组和认证主体值。`corp/enterprise-auth` 定义认证 seam，`corp/enterprise-auth-ums` 实现 UMS password grant，`corp/enterprise-web-auth` 管理不透明的服务端浏览器 Session 和请求守卫。企业微信适配器通过同一目录解析 bot/用户二元组。
 - `corp/enterprise-directory` 定义员工、身份绑定、助理分配和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入 bot 绑定、会话绑定、入站回执、扩展修订和管理员角色。
 - `corp/enterprise-conversation` 是唯一可以创建、恢复、输入、取消、列出、检查或导出员工 Session 的消费方。它从受信任的渠道主体派生员工权限，而不接受浏览器载荷中的 `employeeId`。
 - `corp/channel-wecom` 管理官方[企业微信 AI 机器人长连接 SDK](https://github.com/WecomTeam/aibot-node-sdk)、连接健康、帧确认、去重准入、回复传输和渠道错误。
@@ -56,7 +56,9 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 标准工作区为 `/data/dsh/tenants/<employeeId>/workspace`，其中不透明 id 满足强化租户 id pattern。Web 和企业微信共享该工作区。spawn 的命令继续通过现有强化 bwrap profile，Host 侧 Session、附件、凭据、skill、MCP 和管理 API 则分别执行归属检查。
 
-Web 网关从企业统一认证集成获取主体，绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能看到获分配 `AssistantProfile` 所允许的 profile 和模型选项。
+Web 网关把员工账号和密码直接提交到配置的 UMS 网关。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在服务端登录 grant 内，第一版仅用于退出；token 刷新和 OA 浏览器登录延后。UAT 与 PROD 网关地址属于部署配置；在稳定映射表交付前，UMS 错误保留原始错误码和消息。
+
+Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。进程内不透明 cookie Session 在 HTTP 和 upgrade 分发前执行守卫，并在每次请求时重新检查员工仍为 active。认证本身不会使现有个人版 `/api` 具备员工资源授权；生产员工访问前必须由企业会话网关替换该界面。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能看到获分配 `AssistantProfile` 所允许的 profile 和模型选项。
 
 ## 会话路由
 
@@ -97,7 +99,7 @@ Skills 遵循相同目录规则。提供方将选定版本落入受管理的员�
 开发遵循[企业 fork 上游集成决策](../../implemented/process/2026-08-20-corporate-fork-upstream-integration.md)：产品代码绝不在 `corp/integration` 上开发，每次活体验证均指向准确的集成 OID。
 
 1. `feat/corp-platform-foundation` 增加 branded 企业身份、SQLite 目录、归属预留、会话服务和非 Web 服务测试。
-2. `feat/corp-web-tenant-auth` 增加企业统一认证、员工归属的 Web 工作区和 Session、员工/管理员 API 授权以及员工安全的设置界面。
+2. `feat/corp-web-ums-password-auth` 首先增加 UMS 密码认证、稳定 subject 绑定和受守卫的服务端 Web 登录 Session；同一交付阶段随后增加员工归属的 Web 工作区和 Session、员工/管理员 API 授权以及员工安全的设置界面，全部完成后才允许生产暴露。
 3. `feat/wecom-channel` 增加一个或多个私聊 Bot 连接、持久化回执、排队、回复、重连处理和渠道诊断。
 4. `feat/employee-extension-market` 增加内部 MCP/skill 目录、员工安装项、凭据引用、版本化 scope 组合和健康投影。
 5. `feat/corp-admin-console` 增加员工、分配、agent 状态、Session 状态、扩展健康和运维操作，并且不依赖会话内容访问。

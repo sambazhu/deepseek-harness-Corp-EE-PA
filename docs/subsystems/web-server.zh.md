@@ -78,6 +78,20 @@ register(route: WebRoute): () => void
 registerUpgrade(route: WebUpgradeRoute): () => void
 
 /**
+ * Register an ordered guard that runs before every HTTP route and fallback.
+ * @param guard - returns `true` to continue or completes the response and returns `false`.
+ * @returns the disposer removing the exact guard.
+ */
+registerGuard(guard: WebRequestGuard): () => void
+
+/**
+ * Register an ordered guard that runs before every HTTP upgrade route.
+ * @param guard - returns whether upgrade dispatch may continue.
+ * @returns the disposer removing the exact guard.
+ */
+registerUpgradeGuard(guard: WebUpgradeGuard): () => void
+
+/**
  * Claim the fallback seat: the handler answering every request no named
  * route matches (the SPA dist server in the shipped Web composition). One
  * owner only — a second registration throws, because two fallbacks cannot
@@ -104,5 +118,5 @@ tapIndex(transform: (html: string) => string): () => void
 applyIndexTaps(html: string): string
 ```
 
-Source: [`packages/host/webserver/src/index.ts:59`](../../packages/host/webserver/src/index.ts)
+Source: [`packages/host/webserver/src/index.ts:65`](../../packages/host/webserver/src/index.ts)
 <!-- END GENERATED cordis-surface -->

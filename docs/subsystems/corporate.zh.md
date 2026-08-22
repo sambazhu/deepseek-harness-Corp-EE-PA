@@ -2,13 +2,21 @@
 
 [English](corporate.md) | 中文
 
-企业控制平面把员工授权和企业组合信息保留在 Harness Session 格式与 Agent loop 之外。可信 Web 和企微适配器把已认证的外部 subject 解析为内部 `employeeId`，随后调用 `ctx.enterpriseConversations`；适配器不直接驱动 Agent 或 Session 持久化。
+企业控制平面把员工认证、授权和企业组合信息保留在 Harness Session 格式与 Agent loop 之外。可信 Web 和企微适配器把已认证的外部 subject 解析为内部 `employeeId`，随后调用 `ctx.enterpriseConversations`；适配器不直接驱动 Agent 或 Session 持久化。
 
 源码：[`packages/corp`](../../packages/corp)
 
 ## 身份
 
-`EmployeeId`、`AssistantProfileId` 和 `EmployeeAssistantId` 是以 UUID 为底层值的不透明标识。`EnterpriseChannelId` 和 `ModelPolicyId` 是经过校验的部署内符号标识。`EnterpriseIdentitySubject` 包含可信适配器提供的精确已配置 provider 与 subject 二元组；OIDC provider id 标识其已配置 issuer。目录解析返回不可变的 `EnterprisePrincipal`，其中的角色由目录负责。展示元数据不授予权限。
+`EmployeeId`、`AssistantProfileId` 和 `EmployeeAssistantId` 是以 UUID 为底层值的不透明标识。`EnterpriseChannelId` 和 `ModelPolicyId` 是经过校验的部署内符号标识。`EnterpriseIdentitySubject` 包含可信适配器提供的精确已配置 provider 与 subject 二元组。UMS provider 使用登录响应中永久稳定的 `data.id` 作为 subject；账号和展示元数据不授予权限。目录解析返回不可变的 `EnterprisePrincipal`，其中的角色由目录负责。
+
+## Web 认证
+
+`ctx.enterpriseAuth` 将企业认证与 Web 载体分离。UMS provider 实现文档规定的 password grant 与退出调用，通过 `ctx.credentials` 解析客户端密钥，保留上游错误码和错误消息，且不把 UMS access token 发送给浏览器。UAT 与 PROD 网关地址属于部署配置。
+
+`ctx.enterpriseWebSessions` 管理进程内不透明浏览器 Session，并在产品路由运行前守卫 HTTP 与 upgrade 分发。启用自动建档时，首次 UMS 登录会原子创建内部员工及身份绑定；以后使用同一 UMS id 登录均解析为同一个 `employeeId`。每次受守卫请求都会重新检查目录 principal 仍处于 active 状态。
+
+本认证切片不会使现有个人版 `/api` 自动具备员工资源授权。集中式部署成为生产多租户入口前，企业 Web 会话网关必须替换这些方法。
 
 ## 目录记录
 
@@ -36,6 +44,23 @@ SQLite provider 将每个工作区派生为 `<tenantRoot>/<employeeId>/workspace
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxenterpriseauth--enterpriseauthenticationprovider-abstract-seam"></a>
+
+### `ctx.enterpriseAuth` — `EnterpriseAuthenticationProvider` (abstract seam)
+
+Corporate authentication Service Definition consumed by trusted channels.
+
+```ts cordis-catalog
+/**
+ * Authenticate one provider account with a password.
+ * @param credentials - operation-local username and password.
+ * @returns a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.
+ */
+abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>
+```
+
+Source: [`packages/corp/enterprise-auth/src/index.ts:65`](../../packages/corp/enterprise-auth/src/index.ts)
 
 <a id="ctxenterpriseconversations--enterpriseconversationservice"></a>
 
@@ -126,6 +151,14 @@ abstract bindIdentity(input: BindIdentityInput): Promise<void>
 abstract resolvePrincipal(subject: EnterpriseIdentitySubject): Promise<EnterprisePrincipal | undefined>
 
 /**
+ * Resolve an authenticated identity or atomically create its employee and binding.
+ * Existing disabled employees remain rejected and are never replaced.
+ * @param input - authenticated subject and optional display label.
+ * @returns the active principal after the durable transaction commits.
+ */
+abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>
+
+/**
  * Create an administrator-owned assistant profile.
  * @param input - profile composition values.
  * @returns the durable profile.
@@ -186,5 +219,22 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:202`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:210`](../../packages/corp/enterprise-directory/src/index.ts)
+
+<a id="ctxenterprisewebsessions--enterprisewebsessionservice"></a>
+
+### `ctx.enterpriseWebSessions` — `EnterpriseWebSessionService`
+
+In-memory Web login sessions backed by UMS grants and directory principals.
+
+```ts cordis-catalog
+/**
+ * Resolve a browser cookie to a currently active directory principal.
+ * @param cookieHeader - raw Cookie header from the request.
+ * @returns the active principal, or `undefined` for an absent or expired login.
+ */
+async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
+```
+
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
 <!-- END GENERATED cordis-surface -->

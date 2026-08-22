@@ -7,11 +7,16 @@ A service can be a core spine service, a swappable capability seam, or a bundle/
 
 ```mermaid
 flowchart LR
+  pkg_enterprise_auth["enterprise-auth"]
+  svc_enterpriseAuth["ctx.enterpriseAuth<br/>Enterprise password authentication provider seam"]
+  pkg_enterprise_auth_ums["enterprise-auth-ums"]
+  pkg_enterprise_web_auth["enterprise-web-auth"]
   pkg_enterprise_directory["enterprise-directory"]
   svc_enterpriseDirectory["ctx.enterpriseDirectory<br/>Corporate identity and Session ownership authority"]
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
+  svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -231,9 +236,12 @@ flowchart LR
   pkg_directory_picker_browse --> svc_directoryPicker
   pkg_directory_picker_native --> svc_directoryPicker
   pkg_e2b --> svc_e2b
+  pkg_enterprise_auth --> svc_enterpriseAuth
+  pkg_enterprise_auth_ums --> svc_enterpriseAuth
   pkg_enterprise_conversation --> svc_enterpriseConversations
   pkg_enterprise_directory --> svc_enterpriseDirectory
   pkg_enterprise_directory_sqlite --> svc_enterpriseDirectory
+  pkg_enterprise_web_auth --> svc_enterpriseWebSessions
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
   pkg_fs --> svc_fs
@@ -334,7 +342,9 @@ flowchart LR
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_e2b --> pkg_fs_e2b
   svc_e2b --> pkg_subprocess_e2b
+  svc_enterpriseAuth --> pkg_enterprise_web_auth
   svc_enterpriseDirectory --> pkg_enterprise_conversation
+  svc_enterpriseDirectory --> pkg_enterprise_web_auth
   svc_fs --> pkg_tool_fs
   svc_invariants --> pkg_agent
   svc_invariants --> pkg_agent_loop
@@ -430,8 +440,10 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
+| `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | The UMS provider validates employee credentials and keeps provider tokens inside a short-lived server-side grant; the Web adapter consumes only the trusted identity tuple. |
+| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
 | `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | - | - | The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal. |
+| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | - | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |

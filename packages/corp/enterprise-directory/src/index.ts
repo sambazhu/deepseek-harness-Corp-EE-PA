@@ -127,6 +127,14 @@ export interface BindIdentityInput {
   readonly subject: EnterpriseIdentitySubject
 }
 
+/** Input for resolving an identity and atomically provisioning it when absent. */
+export interface ResolveOrProvisionPrincipalInput {
+  /** Exact authenticated external subject. */
+  readonly subject: EnterpriseIdentitySubject
+  /** Non-authoritative employee label used only for a newly provisioned record. */
+  readonly displayName?: string
+}
+
 /** Input for creating an administrator-owned assistant profile. */
 export interface CreateAssistantProfileInput {
   /** Administrator-facing profile name. */
@@ -232,6 +240,14 @@ export abstract class EnterpriseDirectory extends Service {
    * @returns the active principal, or `undefined` when unbound.
    */
   abstract resolvePrincipal(subject: EnterpriseIdentitySubject): Promise<EnterprisePrincipal | undefined>
+
+  /**
+   * Resolve an authenticated identity or atomically create its employee and binding.
+   * Existing disabled employees remain rejected and are never replaced.
+   * @param input - authenticated subject and optional display label.
+   * @returns the active principal after the durable transaction commits.
+   */
+  abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>
 
   /**
    * Create an administrator-owned assistant profile.

@@ -2,13 +2,21 @@
 
 English | [中文](corporate.zh.md)
 
-The corporate control plane keeps employee authorization and enterprise composition outside the Harness Session format and Agent loop. Trusted Web and WeCom adapters resolve authenticated external subjects to an internal `employeeId`, then invoke `ctx.enterpriseConversations`; they do not drive Agents or Session persistence directly.
+The corporate control plane keeps employee authentication, authorization, and enterprise composition outside the Harness Session format and Agent loop. Trusted Web and WeCom adapters resolve authenticated external subjects to an internal `employeeId`, then invoke `ctx.enterpriseConversations`; they do not drive Agents or Session persistence directly.
 
 Source: [`packages/corp`](../../packages/corp)
 
 ## Identity
 
-`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter; an OIDC provider id identifies its configured issuer. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles. Display metadata never grants authority.
+`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter. The UMS provider uses the stable login response `data.id` as its subject; account names and display metadata never grant authority. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles.
+
+## Web authentication
+
+`ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the browser. UAT and PROD gateway addresses are deployment configuration.
+
+`ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active.
+
+This authentication slice does not make the existing personal `/api` employee-resource-aware. The corporate Web conversation gateway must replace those methods before the centralized deployment becomes a production multi-tenant endpoint.
 
 ## Directory records
 
@@ -36,6 +44,23 @@ Every create, resume, prompt, cancel, and list operation accepts an `EnterpriseP
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxenterpriseauth--enterpriseauthenticationprovider-abstract-seam"></a>
+
+### `ctx.enterpriseAuth` — `EnterpriseAuthenticationProvider` (abstract seam)
+
+Corporate authentication Service Definition consumed by trusted channels.
+
+```ts cordis-catalog
+/**
+ * Authenticate one provider account with a password.
+ * @param credentials - operation-local username and password.
+ * @returns a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.
+ */
+abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>
+```
+
+Source: [`packages/corp/enterprise-auth/src/index.ts:65`](../../packages/corp/enterprise-auth/src/index.ts)
 
 <a id="ctxenterpriseconversations--enterpriseconversationservice"></a>
 
@@ -126,6 +151,14 @@ abstract bindIdentity(input: BindIdentityInput): Promise<void>
 abstract resolvePrincipal(subject: EnterpriseIdentitySubject): Promise<EnterprisePrincipal | undefined>
 
 /**
+ * Resolve an authenticated identity or atomically create its employee and binding.
+ * Existing disabled employees remain rejected and are never replaced.
+ * @param input - authenticated subject and optional display label.
+ * @returns the active principal after the durable transaction commits.
+ */
+abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>
+
+/**
  * Create an administrator-owned assistant profile.
  * @param input - profile composition values.
  * @returns the durable profile.
@@ -186,5 +219,22 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:202`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:210`](../../packages/corp/enterprise-directory/src/index.ts)
+
+<a id="ctxenterprisewebsessions--enterprisewebsessionservice"></a>
+
+### `ctx.enterpriseWebSessions` — `EnterpriseWebSessionService`
+
+In-memory Web login sessions backed by UMS grants and directory principals.
+
+```ts cordis-catalog
+/**
+ * Resolve a browser cookie to a currently active directory principal.
+ * @param cookieHeader - raw Cookie header from the request.
+ * @returns the active principal, or `undefined` for an absent or expired login.
+ */
+async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
+```
+
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
 <!-- END GENERATED cordis-surface -->

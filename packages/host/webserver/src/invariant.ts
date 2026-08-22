@@ -29,6 +29,8 @@ const install: InvariantInstaller = (ctx, fail) => {
       | {
         register(route: { kind: 'exact'; path: string; handler: () => void }): () => void
         registerUpgrade(route: { path: string; handler: () => void }): () => void
+        registerGuard(guard: () => boolean): () => void
+        registerUpgradeGuard(guard: () => boolean): () => void
       }
       | undefined
     if (server === undefined) return // no webserver row in this composition
@@ -43,6 +45,11 @@ const install: InvariantInstaller = (ctx, fail) => {
       const upgradeProbe = { path: '/__dsh_invariant_upgrade_probe__', handler: () => {} }
       server.registerUpgrade(upgradeProbe)()
       server.registerUpgrade(upgradeProbe)()
+      const guard = (): boolean => true
+      server.registerGuard(guard)()
+      server.registerGuard(guard)()
+      server.registerUpgradeGuard(guard)()
+      server.registerUpgradeGuard(guard)()
     } catch {
       fail('webServer route disposer left a route registered — route tables and fiber lifecycles diverged')
     }

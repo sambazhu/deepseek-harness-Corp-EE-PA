@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-08-21-centralized-corporate-employee-assistant.md
-2026-08-21-centralized-corporate-employee-assistant.md: dd3145622b8ed6ba3e8b2c243d9ee5a9a0c87d1c
-2026-08-21-centralized-corporate-employee-assistant.zh.md: 15e0536213b79637c73e4533e5321d45f0dfd22a
+2026-08-21-centralized-corporate-employee-assistant.md: cad5d9e52dd245e2db75eeffa50f0ceb29ce8f76
+2026-08-21-centralized-corporate-employee-assistant.zh.md: a65f6c1f556aab0c19cda066e0e27ead0c65fcfb
