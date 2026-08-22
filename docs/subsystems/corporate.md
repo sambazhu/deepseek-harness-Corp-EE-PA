@@ -14,7 +14,7 @@ Source: [`packages/corp`](../../packages/corp)
 
 `ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the browser. UAT and PROD gateway addresses are deployment configuration.
 
-`ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active.
+`ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active, and the authentication-status endpoint reports an absent, expired, or revoked login as HTTP 401.
 
 This authentication slice does not make the existing personal `/api` employee-resource-aware. The corporate Web conversation gateway must replace those methods before the centralized deployment becomes a production multi-tenant endpoint.
 
@@ -232,6 +232,7 @@ In-memory Web login sessions backed by UMS grants and directory principals.
  * Resolve a browser cookie to a currently active directory principal.
  * @param cookieHeader - raw Cookie header from the request.
  * @returns the active principal, or `undefined` for an absent or expired login.
+ * @throws {@link EnterpriseDirectoryError} when the bound employee is disabled.
  */
 async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
 ```

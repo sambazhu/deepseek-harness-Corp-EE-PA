@@ -6,7 +6,7 @@
 
 `provisionUnknownEmployees` 默认为 `true`，首次登录时以原子事务创建内部员工及 UMS 身份绑定。`sessionMaxAgeSeconds` 默认为 28800，并受 UMS grant 到期时间限制。`secureCookie` 为便于 UAT 直接使用 HTTP 而默认 `false`，生产 HTTPS 终止后必须启用。
 
-HTTP guard 将未认证页面请求重定向到 `/corp/login`，并对 `/api` 返回 `authentication-required`。静态前端和插件工件保持公开。upgrade 请求只有在当前登录有效时才进入 route 分发。
+HTTP guard 将未认证页面请求重定向到 `/corp/login`，并对 `/api` 返回 `authentication-required`。登录不存在、过期或被目录撤销时，`/corp/auth/session` 返回 HTTP 401 和 `authenticated: false`。静态前端和插件工件保持公开。upgrade 请求只有在当前登录有效时才进入 route 分发。
 
 ## Model Experience
 

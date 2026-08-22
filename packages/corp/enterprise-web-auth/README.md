@@ -6,7 +6,7 @@ Web Consumer for `ctx.enterpriseAuth` and `ctx.enterpriseDirectory`. It serves a
 
 `provisionUnknownEmployees` defaults to `true` and atomically creates the internal employee plus UMS identity binding on first login. `sessionMaxAgeSeconds` defaults to 28800 and is capped by the UMS grant expiry. `secureCookie` defaults to `false` for direct UAT HTTP access and must be enabled behind production HTTPS termination.
 
-The HTTP guard redirects unauthenticated page requests to `/corp/login` and returns `authentication-required` for `/api`. Static frontend and plugin artifacts remain public. Upgrade requests require a current login before route dispatch.
+The HTTP guard redirects unauthenticated page requests to `/corp/login` and returns `authentication-required` for `/api`. `/corp/auth/session` returns HTTP 401 with `authenticated: false` when the login is absent, expired, or revoked by the directory. Static frontend and plugin artifacts remain public. Upgrade requests require a current login before route dispatch.
 
 ## Model Experience
 

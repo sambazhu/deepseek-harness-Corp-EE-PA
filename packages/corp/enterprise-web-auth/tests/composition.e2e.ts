@@ -152,7 +152,7 @@ describe('assembled enterprise Web authentication', () => {
   })
 
   it('renders and submits the login form in a real browser', { timeout: 60_000 }, async () => {
-    const { baseURL } = await boot()
+    const { ctx, baseURL } = await boot()
     const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
     const browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
     try {
@@ -178,6 +178,17 @@ describe('assembled enterprise Web authentication', () => {
         return { status: response.status, body: await response.json() as unknown }
       })
       expect(session).toMatchObject({ status: 200, body: { authenticated: true, roles: ['employee'] } })
+      const employeeId = (session.body as {
+        employeeId: Parameters<typeof ctx.enterpriseDirectory.setEmployeeStatus>[0]
+      }).employeeId
+      await ctx.enterpriseDirectory.setEmployeeStatus(employeeId, 'disabled')
+      const revoked = await page.evaluate(async () => {
+        const response = await fetch('/corp/auth/session')
+        return { status: response.status, body: await response.json() as unknown }
+      })
+      expect(revoked).toEqual({ status: 401, body: { authenticated: false } })
+      await page.goto(baseURL)
+      await expect(page.getByRole('heading', { name: '登录企业员工助理' }).isVisible()).resolves.toBe(true)
     } finally {
       await browser.close()
     }

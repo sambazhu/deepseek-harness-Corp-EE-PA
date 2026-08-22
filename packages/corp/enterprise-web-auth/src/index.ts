@@ -142,6 +142,7 @@ export class EnterpriseWebSessionService extends Service {
    * Resolve a browser cookie to a currently active directory principal.
    * @param cookieHeader - raw Cookie header from the request.
    * @returns the active principal, or `undefined` for an absent or expired login.
+   * @throws {@link EnterpriseDirectoryError} when the bound employee is disabled.
    */
   async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined> {
     const id = cookieValue(cookieHeader)
@@ -156,6 +157,15 @@ export class EnterpriseWebSessionService extends Service {
       return await this.ctx.enterpriseDirectory.resolvePrincipal(record.subject)
     } catch (error: unknown) {
       await this.end(id)
+      throw error
+    }
+  }
+
+  private async resolveForRequest(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined> {
+    try {
+      return await this.resolve(cookieHeader)
+    } catch (error: unknown) {
+      if (error instanceof EnterpriseDirectoryError && error.code === 'disabled') return undefined
       throw error
     }
   }
@@ -230,7 +240,7 @@ export class EnterpriseWebSessionService extends Service {
     ) return true
     let principal: EnterprisePrincipal | undefined
     try {
-      principal = await this.resolve(req.headers.cookie)
+      principal = await this.resolveForRequest(req.headers.cookie)
     } catch {
       principal = undefined
     }
@@ -247,7 +257,7 @@ export class EnterpriseWebSessionService extends Service {
 
   *[Service.init](): Generator<() => void | Promise<void>, void, void> {
     yield this.ctx.webServer.registerGuard((req, res) => this.requestGuard(req, res))
-    yield this.ctx.webServer.registerUpgradeGuard(async req => (await this.resolve(req.headers.cookie)) !== undefined)
+    yield this.ctx.webServer.registerUpgradeGuard(async req => (await this.resolveForRequest(req.headers.cookie)) !== undefined)
     yield this.ctx.webServer.register({
       kind: 'exact', path: LOGIN_PAGE_PATH, handler: async (req, res) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -255,7 +265,7 @@ export class EnterpriseWebSessionService extends Service {
           res.end()
           return
         }
-        if (await this.resolve(req.headers.cookie) !== undefined) {
+        if (await this.resolveForRequest(req.headers.cookie) !== undefined) {
           res.writeHead(303, { location: '/', 'cache-control': 'no-store' })
           res.end()
           return
@@ -272,7 +282,7 @@ export class EnterpriseWebSessionService extends Service {
           res.end()
           return
         }
-        const principal = await this.resolve(req.headers.cookie)
+        const principal = await this.resolveForRequest(req.headers.cookie)
         res.writeHead(principal === undefined ? 401 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
         res.end(JSON.stringify(principal === undefined
           ? { authenticated: false }

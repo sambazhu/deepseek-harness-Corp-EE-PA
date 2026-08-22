@@ -786,6 +786,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve a browser cookie to a currently active directory principal.',
         parameters: [{ name: 'cookieHeader', description: 'raw Cookie header from the request.' }],
         returns: 'the active principal, or `undefined` for an absent or expired login.',
+        throws: ['{@link EnterpriseDirectoryError} when the bound employee is disabled.'],
       },
     ],
   },

@@ -14,7 +14,7 @@
 
 `ctx.enterpriseAuth` 将企业认证与 Web 载体分离。UMS provider 实现文档规定的 password grant 与退出调用，通过 `ctx.credentials` 解析客户端密钥，保留上游错误码和错误消息，且不把 UMS access token 发送给浏览器。UAT 与 PROD 网关地址属于部署配置。
 
-`ctx.enterpriseWebSessions` 管理进程内不透明浏览器 Session，并在产品路由运行前守卫 HTTP 与 upgrade 分发。启用自动建档时，首次 UMS 登录会原子创建内部员工及身份绑定；以后使用同一 UMS id 登录均解析为同一个 `employeeId`。每次受守卫请求都会重新检查目录 principal 仍处于 active 状态。
+`ctx.enterpriseWebSessions` 管理进程内不透明浏览器 Session，并在产品路由运行前守卫 HTTP 与 upgrade 分发。启用自动建档时，首次 UMS 登录会原子创建内部员工及身份绑定；以后使用同一 UMS id 登录均解析为同一个 `employeeId`。每次受守卫请求都会重新检查目录 principal 仍处于 active 状态；认证状态端点把不存在、过期或已撤销的登录报告为 HTTP 401。
 
 本认证切片不会使现有个人版 `/api` 自动具备员工资源授权。集中式部署成为生产多租户入口前，企业 Web 会话网关必须替换这些方法。
 
@@ -232,6 +232,7 @@ In-memory Web login sessions backed by UMS grants and directory principals.
  * Resolve a browser cookie to a currently active directory principal.
  * @param cookieHeader - raw Cookie header from the request.
  * @returns the active principal, or `undefined` for an absent or expired login.
+ * @throws {@link EnterpriseDirectoryError} when the bound employee is disabled.
  */
 async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
 ```
