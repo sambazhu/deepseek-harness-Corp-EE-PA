@@ -13,8 +13,12 @@ import { z as wire } from 'zod'
 
 /** UMS provider configuration. */
 export interface Config {
-  /** UMS gateway origin, including the gateway port. */
-  baseURL: string
+  /** UMS gateway origin used to derive the standard gateway endpoints. */
+  baseURL?: string
+  /** Complete UMS password-token URL; configure together with `logoutEndpoint`. */
+  tokenEndpoint?: string
+  /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
+  logoutEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
   /** UMS application client id. */
@@ -27,7 +31,9 @@ export interface Config {
 
 /** Schemastery validator for {@link Config}. */
 export const Config: z<Config> = z.object({
-  baseURL: z.string().required(),
+  baseURL: z.string(),
+  tokenEndpoint: z.string(),
+  logoutEndpoint: z.string(),
   providerId: z.string().default('ums'),
   clientId: z.string().required(),
   clientSecretRef: z.string().default('UMS_CLIENT_SECRET'),
@@ -57,11 +63,24 @@ const loginDataSchema = wire.object({
   name: wire.string().optional().nullable(),
 })
 
-function endpoint(baseURL: string, path: string): string {
-  const base = new URL(baseURL)
-  if (base.protocol !== 'http:' && base.protocol !== 'https:') {
-    throw new TypeError('UMS baseURL must use http or https')
+function parseHttpURL(value: string, field: 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint'): URL {
+  if (/[\r\n\u2028\u2029]/u.test(value)) {
+    throw new TypeError(`UMS ${field} must be a single-line absolute URL`)
   }
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new TypeError(`UMS ${field} must be a single-line absolute URL`)
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new TypeError(`UMS ${field} must use http or https`)
+  }
+  return url
+}
+
+function derivedEndpoint(baseURL: URL, path: string): string {
+  const base = new URL(baseURL)
   base.pathname = `${base.pathname.replace(/\/$/u, '')}${path}`
   base.search = ''
   base.hash = ''
@@ -69,10 +88,31 @@ function endpoint(baseURL: string, path: string): string {
 }
 
 function resolveSpec(config: Config): ResolvedSpec {
+  const baseURL = config.baseURL === undefined ? undefined : parseHttpURL(config.baseURL, 'baseURL')
+  const tokenURL = config.tokenEndpoint === undefined
+    ? undefined
+    : parseHttpURL(config.tokenEndpoint, 'tokenEndpoint').href
+  const logoutURL = config.logoutEndpoint === undefined
+    ? undefined
+    : parseHttpURL(config.logoutEndpoint, 'logoutEndpoint').href
+  if ((tokenURL === undefined) !== (logoutURL === undefined)) {
+    throw new TypeError('UMS tokenEndpoint and logoutEndpoint must be configured together')
+  }
+  let resolvedTokenURL: string
+  let resolvedLogoutURL: string
+  if (tokenURL !== undefined && logoutURL !== undefined) {
+    resolvedTokenURL = tokenURL
+    resolvedLogoutURL = logoutURL
+  } else if (baseURL !== undefined) {
+    resolvedTokenURL = derivedEndpoint(baseURL, '/ums-service/oauth/token')
+    resolvedLogoutURL = derivedEndpoint(baseURL, '/ums-service/oauth/logout')
+  } else {
+    throw new TypeError('UMS configuration requires baseURL or both tokenEndpoint and logoutEndpoint')
+  }
   const provider = enterpriseIdentitySubject(config.providerId ?? 'ums', 'validation').providerId
   return Object.freeze({
-    tokenURL: endpoint(config.baseURL, '/ums-service/oauth/token'),
-    logoutURL: endpoint(config.baseURL, '/ums-service/oauth/logout'),
+    tokenURL: resolvedTokenURL,
+    logoutURL: resolvedLogoutURL,
     providerId: provider,
     clientId: config.clientId,
     clientSecretRef: credentialRef(config.clientSecretRef ?? 'UMS_CLIENT_SECRET'),

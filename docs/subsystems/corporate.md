@@ -12,7 +12,7 @@ Source: [`packages/corp`](../../packages/corp)
 
 ## Web authentication
 
-`ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the browser. UAT and PROD gateway addresses are deployment configuration.
+`ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the browser. A deployment selects gateway-derived or complete direct-node endpoints through configuration.
 
 `ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active, and the authentication-status endpoint reports an absent, expired, or revoked login as HTTP 401.
 

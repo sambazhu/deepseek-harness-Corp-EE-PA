@@ -56,7 +56,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 标准工作区为 `/data/dsh/tenants/<employeeId>/workspace`，其中不透明 id 满足强化租户 id pattern。Web 和企业微信共享该工作区。spawn 的命令继续通过现有强化 bwrap profile，Host 侧 Session、附件、凭据、skill、MCP 和管理 API 则分别执行归属检查。
 
-Web 网关把员工账号和密码直接提交到配置的 UMS 网关。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在服务端登录 grant 内，第一版仅用于退出；token 刷新和 OA 浏览器登录延后。UAT 与 PROD 网关地址属于部署配置；在稳定映射表交付前，UMS 错误保留原始错误码和消息。
+Web 网关把员工账号和密码直接提交到配置的 UMS 部署。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在服务端登录 grant 内，第一版仅用于退出；token 刷新和 OA 浏览器登录延后。企业网络中的 UMS 同时存在带前缀的网关端点和无前缀的直连节点端点，因此部署可以选择网关基础 URL 或完整的 token/logout 端点对，无需修改代码或增加代理。在稳定映射表交付前，UMS 错误保留原始错误码和消息。
 
 Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。进程内不透明 cookie Session 在 HTTP 和 upgrade 分发前执行守卫，并在每次请求时重新检查员工仍为 active。认证本身不会使现有个人版 `/api` 具备员工资源授权；生产员工访问前必须由企业会话网关替换该界面。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能看到获分配 `AssistantProfile` 所允许的 profile 和模型选项。
 

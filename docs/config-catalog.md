@@ -596,8 +596,12 @@ Requires: `credentials`
 ```ts config-catalog
 /** UMS provider configuration. */
 export interface Config {
-  /** UMS gateway origin, including the gateway port. */
-  baseURL: string
+  /** UMS gateway origin used to derive the standard gateway endpoints. */
+  baseURL?: string
+  /** Complete UMS password-token URL; configure together with `logoutEndpoint`. */
+  tokenEndpoint?: string
+  /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
+  logoutEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
   /** UMS application client id. */
