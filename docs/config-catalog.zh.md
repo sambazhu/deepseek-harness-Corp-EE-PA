@@ -589,6 +589,34 @@ export interface Config {
 
 来源：[`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
 
+<a id="deepseek-aidsh-enterprise-auth-ums"></a>
+
+## `@deepseek-ai/dsh-enterprise-auth-ums`
+
+需要：`credentials`
+
+```ts config-catalog
+/** UMS provider configuration. */
+export interface Config {
+  /** UMS gateway origin used to derive the standard gateway endpoints. */
+  baseURL?: string
+  /** Complete UMS password-token URL; configure together with `logoutEndpoint`. */
+  tokenEndpoint?: string
+  /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
+  logoutEndpoint?: string
+  /** Stable deployment-local identity provider id. */
+  providerId?: string
+  /** UMS application client id. */
+  clientId: string
+  /** Credential reference resolving the UMS client secret. */
+  clientSecretRef?: string
+  /** Complete UMS request deadline in milliseconds. */
+  timeoutMs?: number
+}
+```
+
+来源：[`packages/corp/enterprise-auth-ums/src/index.ts:15`](../packages/corp/enterprise-auth-ums/src/index.ts)
+
 <a id="deepseek-aidsh-enterprise-directory-sqlite"></a>
 
 ## `@deepseek-ai/dsh-enterprise-directory-sqlite`
@@ -608,7 +636,27 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:39`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:40`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-web-auth"></a>
+
+## `@deepseek-ai/dsh-enterprise-web-auth`
+
+需要：`enterpriseAuth` · `enterpriseDirectory` · `webServer`
+
+```ts config-catalog
+/** Enterprise Web authentication configuration. */
+export interface Config {
+  /** Whether a first successful UMS login atomically provisions an employee. */
+  provisionUnknownEmployees?: boolean
+  /** Maximum local Web login lifetime in seconds, also capped by the UMS grant. */
+  sessionMaxAgeSeconds?: number
+  /** Whether the browser cookie carries the Secure attribute. */
+  secureCookie?: boolean
+}
+```
+
+来源：[`packages/corp/enterprise-web-auth/src/index.ts:24`](../packages/corp/enterprise-web-auth/src/index.ts)
 
 <a id="deepseek-aidsh-experimental-agent-team"></a>
 
@@ -886,7 +934,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/host/webserver/src/index.ts:45`](../packages/host/webserver/src/index.ts)
+来源：[`packages/host/webserver/src/index.ts:51`](../packages/host/webserver/src/index.ts)
 
 <a id="deepseek-aidsh-invariants"></a>
 
@@ -3382,6 +3430,7 @@ export interface Config {
 - `@deepseek-ai/dsh-code-runtime` — 抽象 `CodeRuntime`（[`packages/code-runtime/code-runtime/src/index.ts`](../packages/code-runtime/code-runtime/src/index.ts)）
 - `@deepseek-ai/dsh-compaction` — 抽象 `CompactionEngine`（[`packages/compaction/compaction/src/index.ts`](../packages/compaction/compaction/src/index.ts)）
 - `@deepseek-ai/dsh-credentials` — 抽象 `Credentials`（[`packages/credentials/credentials/src/index.ts`](../packages/credentials/credentials/src/index.ts)）
+- `@deepseek-ai/dsh-enterprise-auth` — 抽象 `EnterpriseAuthenticationProvider`（[`packages/corp/enterprise-auth/src/index.ts`](../packages/corp/enterprise-auth/src/index.ts)）
 - `@deepseek-ai/dsh-enterprise-directory` — 抽象 `EnterpriseDirectory`（[`packages/corp/enterprise-directory/src/index.ts`](../packages/corp/enterprise-directory/src/index.ts)）
 - `@deepseek-ai/dsh-file-reference` — 抽象 `FileReferenceService`（[`packages/context/file-reference/src/index.ts`](../packages/context/file-reference/src/index.ts)）
 - `@deepseek-ai/dsh-fs` — 抽象 `FileSystem`（[`packages/fs/fs/src/index.ts`](../packages/fs/fs/src/index.ts)）

@@ -7,6 +7,9 @@ Corporate control-plane packages keep employee identity and Host authorization o
 | Package | Role | ctx key |
 |---|---|---|
 | [`enterprise-identity/`](enterprise-identity/README.md) | Opaque internal ids, external identity tuples, and trusted principal values | — |
+| [`enterprise-auth/`](enterprise-auth/README.md) | Enterprise password authentication Service Definition | `enterpriseAuth` |
+| [`enterprise-auth-ums/`](enterprise-auth-ums/README.md) | UMS password-grant authentication provider | `enterpriseAuth` |
 | [`enterprise-directory/`](enterprise-directory/README.md) | Employee directory and authoritative Session-ownership Service Definition | `enterpriseDirectory` |
 | [`enterprise-directory-sqlite/`](enterprise-directory-sqlite/README.md) | Separate monotonic-schema SQLite directory provider | `enterpriseDirectory` |
 | [`enterprise-conversation/`](enterprise-conversation/README.md) | Authorized corporate Agent and Session lifecycle Consumer | `enterpriseConversations` |
+| [`enterprise-web-auth/`](enterprise-web-auth/README.md) | Server-side corporate Web login sessions and request guards | `enterpriseWebSessions` |

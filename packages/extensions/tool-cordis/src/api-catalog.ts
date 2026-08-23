@@ -642,6 +642,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'enterpriseAuth',
+    summary: 'Corporate authentication Service Definition consumed by trusted channels.',
+    description: 'Corporate authentication Service Definition consumed by trusted channels.',
+    methods: [
+      {
+        signature: 'abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>',
+        description: 'Authenticate one provider account with a password.',
+        parameters: [{ name: 'credentials', description: 'operation-local username and password.' }],
+        returns: 'a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.',
+      },
+    ],
+  },
+  {
     key: 'enterpriseConversations',
     summary: 'The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and employee Session listing.',
     description: 'The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and employee Session listing. Every public operation accepts a principal produced by trusted identity resolution and rechecks durable ownership.',
@@ -708,6 +721,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the active principal, or `undefined` when unbound.',
       },
       {
+        signature: 'abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>',
+        description: 'Resolve an authenticated identity or atomically create its employee and binding. Existing disabled employees remain rejected and are never replaced.',
+        parameters: [{ name: 'input', description: 'authenticated subject and optional display label.' }],
+        returns: 'the active principal after the durable transaction commits.',
+      },
+      {
         signature: 'abstract createAssistantProfile(input: CreateAssistantProfileInput): Promise<AssistantProfileRecord>',
         description: 'Create an administrator-owned assistant profile.',
         parameters: [{ name: 'input', description: 'profile composition values.' }],
@@ -754,6 +773,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Recover reservations left by an interrupted unpublished creation. A pending row that already has durable Session data is inconsistent and rejects startup instead of guessing ownership.',
         parameters: [{ name: 'persisted', description: 'Session ids currently materialized by the Session backend.' }],
         returns: 'resolution after safe stale reservations are removed.',
+      },
+    ],
+  },
+  {
+    key: 'enterpriseWebSessions',
+    summary: 'In-memory Web login sessions backed by UMS grants and directory principals.',
+    description: 'In-memory Web login sessions backed by UMS grants and directory principals.',
+    methods: [
+      {
+        signature: 'async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>',
+        description: 'Resolve a browser cookie to a currently active directory principal.',
+        parameters: [{ name: 'cookieHeader', description: 'raw Cookie header from the request.' }],
+        returns: 'the active principal, or `undefined` for an absent or expired login.',
+        throws: ['{@link EnterpriseDirectoryError} when the bound employee is disabled.'],
       },
     ],
   },
@@ -2299,6 +2332,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer removing the route.',
       },
       {
+        signature: 'registerGuard(guard: WebRequestGuard): () => void',
+        description: 'Register an ordered guard that runs before every HTTP route and fallback.',
+        parameters: [{ name: 'guard', description: 'returns `true` to continue or completes the response and returns `false`.' }],
+        returns: 'the disposer removing the exact guard.',
+      },
+      {
+        signature: 'registerUpgradeGuard(guard: WebUpgradeGuard): () => void',
+        description: 'Register an ordered guard that runs before every HTTP upgrade route.',
+        parameters: [{ name: 'guard', description: 'returns whether upgrade dispatch may continue.' }],
+        returns: 'the disposer removing the exact guard.',
+      },
+      {
         signature: 'registerFallback(handler: WebRoute[\'handler\']): () => void',
         description: 'Claim the fallback seat: the handler answering every request no named route matches (the SPA dist server in the shipped Web composition). One owner only — a second registration throws, because two fallbacks cannot compose.',
         parameters: [{ name: 'handler', description: 'owns the full response lifecycle of unmatched requests.' }],
@@ -3309,6 +3354,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EncodedImageAttachment {\n    mediaType: ImageMediaType;\n    data: string;\n    name?: string;\n}',
   },
   {
+    name: 'EnterpriseAuthenticationGrant',
+    declaration: 'export interface EnterpriseAuthenticationGrant {\n    readonly subject: EnterpriseIdentitySubject;\n    readonly account?: string;\n    readonly displayName?: string;\n    readonly expiresAt: number;\n    logout(): Promise<void>;\n}',
+  },
+  {
     name: 'EnterpriseChannelId',
     declaration: 'export type EnterpriseChannelId = Branded<\'EnterpriseChannelId\'>;',
   },
@@ -3319,6 +3368,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EnterpriseIdentitySubject',
     declaration: 'export interface EnterpriseIdentitySubject {\n    readonly providerId: IdentityProviderId;\n    readonly subjectId: IdentitySubjectId;\n}',
+  },
+  {
+    name: 'EnterprisePasswordCredentials',
+    declaration: 'export interface EnterprisePasswordCredentials {\n    readonly username: string;\n    readonly password: string;\n}',
   },
   {
     name: 'EnterprisePrincipal',
@@ -3951,6 +4004,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResolvedSubagentStartRequest',
     declaration: 'export interface ResolvedSubagentStartRequest extends SubagentStartRequest {\n    readonly descriptor: SubagentDescriptorData;\n}',
+  },
+  {
+    name: 'ResolveOrProvisionPrincipalInput',
+    declaration: 'export interface ResolveOrProvisionPrincipalInput {\n    readonly subject: EnterpriseIdentitySubject;\n    readonly displayName?: string;\n}',
   },
   {
     name: 'RestoredSessionOptions',
@@ -4961,6 +5018,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WebFetchResultView {\n    card: \'web\';\n    kind: \'fetch\';\n    title?: string;\n    url: string;\n    statusCode: number;\n    truncated: boolean;\n}',
   },
   {
+    name: 'WebRequestGuard',
+    declaration: 'export type WebRequestGuard = (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>;',
+  },
+  {
     name: 'WebResultView',
     declaration: 'export type WebResultView = WebSearchResultView | WebFetchResultView;',
   },
@@ -4995,6 +5056,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebSource',
     declaration: 'export interface WebSource {\n    url: string;\n    title?: string;\n    snippet?: string;\n    publishedAt?: string;\n}',
+  },
+  {
+    name: 'WebUpgradeGuard',
+    declaration: 'export type WebUpgradeGuard = (req: IncomingMessage) => boolean | Promise<boolean>;',
   },
   {
     name: 'WebUpgradeRoute',

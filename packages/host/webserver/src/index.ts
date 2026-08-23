@@ -41,6 +41,12 @@ export interface WebUpgradeRoute {
   handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>
 }
 
+/** Pre-dispatch HTTP guard. Returning `false` means the guard completed the response. */
+export type WebRequestGuard = (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>
+
+/** Pre-dispatch upgrade guard. Returning `false` rejects the socket before route dispatch. */
+export type WebUpgradeGuard = (req: IncomingMessage) => boolean | Promise<boolean>
+
 /** Gateway config: the listen address. */
 export interface Config {
   /** Listen host; the two supported values are loopback and all-interfaces. */
@@ -65,6 +71,8 @@ export class WebServer extends Service {
   private readonly exact = new Map<string, WebRoute>()
   private readonly prefixes = new Map<string, WebRoute>()
   private readonly upgrades = new Map<string, WebUpgradeRoute>()
+  private readonly requestGuards: WebRequestGuard[] = []
+  private readonly upgradeGuards: WebUpgradeGuard[] = []
   private readonly upgradedSockets = new Set<Duplex>()
   private readonly indexTaps: ((html: string) => string)[] = []
   private fallback: WebRoute['handler'] | undefined
@@ -115,6 +123,32 @@ export class WebServer extends Service {
   }
 
   /**
+   * Register an ordered guard that runs before every HTTP route and fallback.
+   * @param guard - returns `true` to continue or completes the response and returns `false`.
+   * @returns the disposer removing the exact guard.
+   */
+  registerGuard(guard: WebRequestGuard): () => void {
+    this.requestGuards.push(guard)
+    return () => {
+      const at = this.requestGuards.indexOf(guard)
+      if (at !== -1) this.requestGuards.splice(at, 1)
+    }
+  }
+
+  /**
+   * Register an ordered guard that runs before every HTTP upgrade route.
+   * @param guard - returns whether upgrade dispatch may continue.
+   * @returns the disposer removing the exact guard.
+   */
+  registerUpgradeGuard(guard: WebUpgradeGuard): () => void {
+    this.upgradeGuards.push(guard)
+    return () => {
+      const at = this.upgradeGuards.indexOf(guard)
+      if (at !== -1) this.upgradeGuards.splice(at, 1)
+    }
+  }
+
+  /**
    * Claim the fallback seat: the handler answering every request no named
    * route matches (the SPA dist server in the shipped Web composition). One
    * owner only — a second registration throws, because two fallbacks cannot
@@ -147,6 +181,9 @@ export class WebServer extends Service {
   /** Listen; resolves once the socket is bound (rejection = FAILED fiber). */
   async [Service.init](): Promise<void> {
     const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      for (const guard of this.requestGuards) {
+        if (!await guard(req, res)) return
+      }
       /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server
       requests; the field is only optional on the client-side IncomingMessage type */
       const rawPath = new URL(req.url ?? '/', 'http://x').pathname
@@ -188,22 +225,31 @@ export class WebServer extends Service {
         socket.off('error', onError)
         this.upgradedSockets.delete(socket)
       })
-      let route: WebUpgradeRoute | undefined
-      try {
-        /* v8 ignore next -- node:http always sets url on server requests. */
-        route = this.upgrades.get(new URL(req.url ?? '/', 'http://x').pathname)
-      } catch (error) {
-        this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
-        socket.destroy()
-        return
+      const dispatch = async (): Promise<void> => {
+        for (const guard of this.upgradeGuards) {
+          if (!await guard(req)) {
+            socket.destroy()
+            return
+          }
+        }
+        let route: WebUpgradeRoute | undefined
+        try {
+          /* v8 ignore next -- node:http always sets url on server requests. */
+          route = this.upgrades.get(new URL(req.url ?? '/', 'http://x').pathname)
+        } catch (error) {
+          this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
+          socket.destroy()
+          return
+        }
+        if (route === undefined) {
+          socket.destroy()
+          return
+        }
+        this.upgradedSockets.add(socket)
+        await route.handler(req, socket, head)
       }
-      if (route === undefined) {
-        socket.destroy()
-        return
-      }
-      this.upgradedSockets.add(socket)
       try {
-        Promise.resolve(route.handler(req, socket, head)).catch((error: unknown) => {
+        Promise.resolve(dispatch()).catch((error: unknown) => {
           this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
           socket.destroy()
         })

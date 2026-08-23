@@ -99,12 +99,21 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'enterpriseAuth',
+    pkg: 'enterprise-auth',
+    title: 'Enterprise password authentication provider seam',
+    mode: 'seam',
+    implementations: ['enterprise-auth-ums'],
+    consumers: ['enterprise-web-auth'],
+    note: 'The UMS provider validates employee credentials and keeps provider tokens inside a short-lived server-side grant; the Web adapter consumes only the trusted identity tuple.',
+  },
+  {
     key: 'enterpriseDirectory',
     pkg: 'enterprise-directory',
     title: 'Corporate identity and Session ownership authority',
     mode: 'seam',
     implementations: ['enterprise-directory-sqlite'],
-    consumers: ['enterprise-conversation'],
+    consumers: ['enterprise-conversation', 'enterprise-web-auth'],
     note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
   },
   {
@@ -113,6 +122,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Authorized employee conversation service',
     mode: 'core',
     note: 'The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal.',
+  },
+  {
+    key: 'enterpriseWebSessions',
+    pkg: 'enterprise-web-auth',
+    title: 'Authenticated corporate Web session service',
+    mode: 'core',
+    note: 'Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run.',
   },
   {
     key: 'attachments',

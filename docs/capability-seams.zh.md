@@ -9,11 +9,16 @@
 
 ```mermaid
 flowchart LR
+  pkg_enterprise_auth["enterprise-auth"]
+  svc_enterpriseAuth["ctx.enterpriseAuth<br/>Enterprise password authentication provider seam"]
+  pkg_enterprise_auth_ums["enterprise-auth-ums"]
+  pkg_enterprise_web_auth["enterprise-web-auth"]
   pkg_enterprise_directory["enterprise-directory"]
   svc_enterpriseDirectory["ctx.enterpriseDirectory<br/>Corporate identity and Session ownership authority"]
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
+  svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -233,9 +238,12 @@ flowchart LR
   pkg_directory_picker_browse --> svc_directoryPicker
   pkg_directory_picker_native --> svc_directoryPicker
   pkg_e2b --> svc_e2b
+  pkg_enterprise_auth --> svc_enterpriseAuth
+  pkg_enterprise_auth_ums --> svc_enterpriseAuth
   pkg_enterprise_conversation --> svc_enterpriseConversations
   pkg_enterprise_directory --> svc_enterpriseDirectory
   pkg_enterprise_directory_sqlite --> svc_enterpriseDirectory
+  pkg_enterprise_web_auth --> svc_enterpriseWebSessions
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
   pkg_fs --> svc_fs
@@ -336,7 +344,9 @@ flowchart LR
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_e2b --> pkg_fs_e2b
   svc_e2b --> pkg_subprocess_e2b
+  svc_enterpriseAuth --> pkg_enterprise_web_auth
   svc_enterpriseDirectory --> pkg_enterprise_conversation
+  svc_enterpriseDirectory --> pkg_enterprise_web_auth
   svc_fs --> pkg_tool_fs
   svc_invariants --> pkg_agent
   svc_invariants --> pkg_agent_loop
@@ -432,8 +442,10 @@ flowchart LR
 
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | 可信适配器通过目录解析已认证 subject；会话服务依据有效所有权授权每项 Session 操作。 |
+| `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | UMS provider 校验员工凭据，并把 provider token 保留在短期服务端 grant 内；Web 适配器只消费可信身份二元组。 |
+| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | 可信适配器通过目录解析已认证 subject；会话服务依据有效所有权授权每项 Session 操作。 |
 | `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | - | - | 企业侧唯一消费 Agent 与 Session 生命周期操作的服务；Web 和企微适配器使用目录生成的 principal 调用它。 |
+| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | - | - | 管理不透明的浏览器登录 Session，在每次请求时重新检查目录状态，并在企业 Web 路由运行前守卫 HTTP 与 upgrade 分发。 |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | 宿主会在会话事件之前提交已接受的图片；提供方适配器将已授权的持久引用解析为提供方原生内容。 |
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | 适配器注册提供方实现；agent loop（智能体循环）与压缩功能调用提供方无关的流服务。 |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | 拥有按会话隔离的回放折叠区；压力消费方共享不可变且带修订版本的测量结果。 |

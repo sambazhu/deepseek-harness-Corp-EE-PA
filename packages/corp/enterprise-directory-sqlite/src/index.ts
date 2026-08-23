@@ -28,6 +28,7 @@ import EnterpriseDirectory, {
   type EmployeeRecord,
   type EnterpriseRecordStatus,
   type ReserveSessionOwnershipInput,
+  type ResolveOrProvisionPrincipalInput,
   type SessionOwnershipRecord,
   type SessionOwnershipReservation,
 } from '@deepseek-ai/dsh-enterprise-directory'
@@ -308,6 +309,44 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
       employeeId: employee.id,
       subject: enterpriseIdentitySubject(subject.providerId, subject.subjectId),
       roles: employee.roles,
+    })
+  }
+
+  override async resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const existing = one<EmployeeRow>(db.prepare(`
+        SELECT e.* FROM identity_bindings b
+        JOIN employees e ON e.id = b.employee_id
+        WHERE b.provider_id = ? AND b.subject_id = ?
+      `), input.subject.providerId, input.subject.subjectId)
+      if (existing !== undefined) {
+        const record = employeeRecord(existing)
+        if (record.status !== 'active') {
+          throw new EnterpriseDirectoryError('disabled', `employee "${record.id}" is disabled`)
+        }
+        return Object.freeze({
+          employeeId: record.id,
+          subject: enterpriseIdentitySubject(input.subject.providerId, input.subject.subjectId),
+          roles: record.roles,
+        })
+      }
+
+      const now = Date.now()
+      const id = employeeId(randomUUID())
+      const displayName = input.displayName === undefined
+        ? undefined
+        : validateDisplayName(input.displayName, 'employee displayName')
+      const roles = normalizeRoles(undefined)
+      db.prepare('INSERT INTO employees VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, 'active', displayName ?? null, JSON.stringify(roles), now, now)
+      db.prepare('INSERT INTO identity_bindings VALUES (?, ?, ?, ?)')
+        .run(input.subject.providerId, input.subject.subjectId, id, now)
+      return Object.freeze({
+        employeeId: id,
+        subject: enterpriseIdentitySubject(input.subject.providerId, input.subject.subjectId),
+        roles: Object.freeze(roles),
+      })
     })
   }
 

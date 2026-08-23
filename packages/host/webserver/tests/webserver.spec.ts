@@ -107,6 +107,14 @@ describe('real Loader composition', () => {
     server.register({ kind: 'exact', path: '/probe', handler: (_req, res) => { res.writeHead(200); res.end('EXACT') } })
     server.register({ kind: 'prefix', path: '/api', handler: (_req, res) => { res.writeHead(200); res.end('API') } })
     server.register({ kind: 'prefix', path: '/api/deep', handler: (_req, res) => { res.writeHead(200); res.end('DEEP') } })
+    const releaseGuard = server.registerGuard((req, res) => {
+      if (req.headers['x-dsh-block'] !== 'yes') return true
+      res.writeHead(403)
+      res.end('GUARDED')
+      return false
+    })
+    expect(await request(port, '/probe', { headers: { 'x-dsh-block': 'yes' } })).toMatchObject({ status: 403, body: 'GUARDED' })
+    releaseGuard()
     expect(await request(port, '/probe')).toMatchObject({ status: 200, body: 'EXACT' })
     expect(await request(port, '/api/anything')).toMatchObject({ status: 200, body: 'API' })
     expect(await request(port, '/api/deep/leaf')).toMatchObject({ status: 200, body: 'DEEP' })
@@ -165,6 +173,22 @@ describe('real Loader composition', () => {
     })
     expect(() => server.registerUpgrade({ path: '/events', handler: () => {} }))
       .toThrow(/duplicate upgrade route/)
+    const releaseUpgradeGuard = server.registerUpgradeGuard(req => req.headers['x-dsh-block'] !== 'yes')
+    const rejectedUpgrade = connect(port, '127.0.0.1')
+    rejectedUpgrade.on('error', () => { /* Socket rejection is the expected guard outcome. */ })
+    await once(rejectedUpgrade, 'connect')
+    const rejectedUpgradeClosed = once(rejectedUpgrade, 'close')
+    rejectedUpgrade.write([
+      'GET /events HTTP/1.1',
+      `Host: 127.0.0.1:${String(port)}`,
+      'Connection: Upgrade',
+      'Upgrade: dsh-test',
+      'X-DSH-Block: yes',
+      '',
+      '',
+    ].join('\r\n'))
+    await rejectedUpgradeClosed
+    releaseUpgradeGuard()
     const upgraded = await upgrade(port, '/events?stream=mux')
     disposeUpgrade()
     expect(() => server.registerUpgrade({ path: '/events', handler: () => {} })).not.toThrow()
