@@ -12,4 +12,5 @@
 | [`enterprise-directory/`](enterprise-directory/README.md) | 员工目录与权威 Session 所有权服务定义 | `enterpriseDirectory` |
 | [`enterprise-directory-sqlite/`](enterprise-directory-sqlite/README.md) | 独立单调 schema SQLite 目录 provider | `enterpriseDirectory` |
 | [`enterprise-conversation/`](enterprise-conversation/README.md) | 经授权的企业 Agent 与 Session 生命周期 Consumer | `enterpriseConversations` |
+| [`channel-wecom/`](channel-wecom/README.md) | 企业微信智能机器人私聊传输、持久回执与 FIFO 路由 | `enterpriseWecomChannels` |
 | [`enterprise-web-auth/`](enterprise-web-auth/README.md) | 服务端企业 Web 登录 Session 与请求守卫 | `enterpriseWebSessions` |

@@ -391,6 +391,56 @@ export type Config = LocalConfig
 
 来源：[`packages/shell/bash-sandbox/src/index.ts:35`](../packages/shell/bash-sandbox/src/index.ts)
 
+<a id="deepseek-aidsh-channel-wecom"></a>
+
+## `@deepseek-ai/dsh-channel-wecom`
+
+需要：`credentials` · `enterpriseDirectory` · `enterpriseConversations`
+
+```ts config-catalog
+/** Enterprise WeCom channel plugin configuration. */
+export interface Config {
+  /** One or more bot connections; ids and remote bot ids must be unique. */
+  readonly bots: readonly WecomBotConfig[]
+  /** Identity-provider id owning encoded `(botId, userid)` subjects. */
+  readonly identityProviderId?: string
+  /** Deadline for one bot to authenticate during startup. */
+  readonly connectTimeoutMs?: number
+  /** Deadline for one accepted employee turn before cancellation. */
+  readonly replyTimeoutMs?: number
+  /** SDK reconnect base delay. */
+  readonly reconnectIntervalMs?: number
+  /** SDK reconnect attempts after a lost connection. */
+  readonly maxReconnectAttempts?: number
+  /** SDK authentication attempts before terminal failure. */
+  readonly maxAuthFailureAttempts?: number
+  /** SDK heartbeat interval. */
+  readonly heartbeatIntervalMs?: number
+  /** SDK request deadline. */
+  readonly requestTimeoutMs?: number
+  /** Maximum UTF-8 bytes in each outbound Markdown message. */
+  readonly maxReplyBytes?: number
+  /** Maximum UTF-8 bytes accepted from one private text frame. */
+  readonly maxInboundTextBytes?: number
+}
+
+/** One administrator-configured WeCom AI Bot connection. */
+export interface WecomBotConfig {
+  /** Deployment-local symbolic name used only in status and diagnostics. */
+  readonly id: string
+  /** Enterprise WeCom AI Bot id used for WebSocket authentication. */
+  readonly botId: string
+  /** Credential reference resolving the bot secret. */
+  readonly secretRef: string
+  /** Administrator-owned assistant profile assigned to this bot. */
+  readonly assistantProfileId: string
+  /** Optional private-deployment WebSocket URL. */
+  readonly wsUrl?: string
+}
+```
+
+来源：[`packages/corp/channel-wecom/src/index.ts:37`](../packages/corp/channel-wecom/src/index.ts)
+
 <a id="deepseek-aidsh-client-connection"></a>
 
 ## `@deepseek-ai/dsh-client-connection`
@@ -636,7 +686,7 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:40`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:56`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-web-auth"></a>
 

@@ -173,6 +173,7 @@
     { "path": "./packages/corp/enterprise-directory-sqlite" },
     { "path": "./packages/corp/enterprise-conversation" },
     { "path": "./packages/corp/enterprise-web-auth" },
+    { "path": "./packages/corp/channel-wecom" },
     { "path": "./packages/session/session-telemetry-otel" },
     { "path": "./packages/core/system-prompt" },
     { "path": "./packages/core/agent" },

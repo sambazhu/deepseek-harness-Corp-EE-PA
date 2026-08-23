@@ -8,7 +8,7 @@ Source: [`packages/corp`](../../packages/corp)
 
 ## Identity
 
-`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter. The UMS provider uses the stable login response `data.id` as its subject; account names and display metadata never grant authority. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles.
+`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. Channel account, conversation, and inbound-message ids are bounded opaque values that never become internal employee ids. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter. The UMS provider uses the stable login response `data.id` as its subject; the WeCom adapter uses the bot-scoped JSON tuple `[botId, userid]`. Account names and display metadata never grant authority. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles.
 
 ## Web authentication
 
@@ -26,6 +26,8 @@ This authentication slice does not make the existing personal `/api` employee-re
 | `AssistantProfileRecord` | Administrator-owned preset and model-policy selection. |
 | `EmployeeAssistantRecord` | Employee assignment with canonical workspace and optional extension revision. |
 | `SessionOwnershipRecord` | Authoritative employee, channel, workspace, preset, model-policy, and extension snapshot for one Session. |
+| `ChannelConversationBindingRecord` | Atomic mapping from one channel account/conversation to its employee-owned Session. |
+| `InboundReceiptRecord` | Durable provider-message admission, exact Harness input identity, terminal reply, and delivery state. |
 
 The SQLite provider derives each workspace as `<tenantRoot>/<employeeId>/workspace`. The directory rejects disabled employees, profiles, and assignments before it reserves a Session.
 
@@ -35,7 +37,15 @@ Conversation creation reserves a `provisioning` ownership row before unpublished
 
 ## Authorized conversations
 
-Every create, resume, prompt, cancel, and list operation accepts an `EnterprisePrincipal` and checks active ownership before reading or driving a Session. Resume also requires the durable Session header's workspace and preset to equal the ownership snapshot. Web and WeCom use distinct channel ids, so their conversations remain separate while sharing the same employee assistant assignment.
+Every create, resume, prompt, cancel, and list operation accepts an `EnterprisePrincipal` and checks active ownership before reading or driving a Session. Resume also requires the durable Session header's workspace and preset to equal the ownership snapshot. Web and WeCom use distinct channel ids, so their conversations remain separate while sharing the same employee assistant assignment. A channel binding and its Session ownership publish in one SQLite transaction; an unpublished Agent cannot leave either half active.
+
+## WeCom private-chat channel
+
+`ctx.enterpriseWecomChannels` runs one official AI Bot WebSocket client per configured bot. A bot selects an administrator-owned assistant profile and resolves its secret through `ctx.credentials`. Incoming private text is authorized through the pre-bound `(botId, userid)` subject; unknown or disabled employees never produce an Agent. Group and non-text frames receive fixed channel errors before directory conversation lookup.
+
+The adapter inserts `(botId, msgid)` as a durable receipt before routing. It then resolves the employee's assignment, selects the bot/user channel Session, reserves one stable Harness `MessageId`, and waits for the complete logged turn selected by that exact input. Messages for the same bot/user pair execute FIFO. Duplicate in-flight or completed frames observe the original work and replay its final reply without adding another model turn.
+
+Accepted, processing, completed, and failed receipts recover after reconnect or process restart. The committed receipt reply is authoritative for transport retry. Delivery is at least once because a process can stop after WeCom accepts a reply and before the SQLite `replied` transition commits. The first channel supports private text only and keeps one current Session per bot/user pair.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -78,6 +88,15 @@ The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and
 async create(principal: EnterprisePrincipal, input: CreateEnterpriseConversationInput): Promise<EnterpriseConversation>
 
 /**
+ * Resolve or create one channel-local conversation under the authenticated
+ * employee's assignment for the account-selected profile.
+ * @param principal - authenticated active employee.
+ * @param input - profile and exact external conversation identities.
+ * @returns the active Session and ownership snapshot.
+ */
+resolveChannelConversation(principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput): Promise<EnterpriseConversation>
+
+/**
  * Resume an employee-owned Session when cold, or return its live identity.
  * @param principal - authenticated active employee.
  * @param id - owned Session identity.
@@ -93,6 +112,17 @@ async resume(principal: EnterprisePrincipal, id: SessionId): Promise<EnterpriseC
  * @returns the accepted message identity.
  */
 async prompt(principal: EnterprisePrincipal, id: SessionId, text: string): Promise<EnterprisePromptAcceptance>
+
+/**
+ * Admit or recover one exact identified follow-up and wait for its whole
+ * durable turn to close. Repeated calls share one live operation and never
+ * append a second user message for the same pending or committed identity.
+ * @param principal - authenticated active employee.
+ * @param id - owned Session identity.
+ * @param input - exact user-message identity, text, and optional cancellation.
+ * @returns the selected turn's durable closing reason and final assistant text.
+ */
+runTurn(principal: EnterprisePrincipal, id: SessionId, input: RunEnterpriseTurnInput): Promise<EnterpriseTurnResult>
 
 /**
  * Cancel the active turn of an authorized live Session without resuming a cold one.
@@ -112,7 +142,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:55`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:143`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -187,11 +217,79 @@ abstract assignEmployeeAssistant(input: AssignEmployeeAssistantInput): Promise<E
 abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistantRecord | undefined>
 
 /**
+ * Find one employee's assignment for an administrator-owned profile.
+ * @param employee - authenticated employee identity.
+ * @param profile - bot-selected assistant profile.
+ * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
+ */
+abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+/**
  * Prepare authoritative Session ownership before Agent creation.
  * @param input - Session, assignment, and channel identities.
  * @returns a capability for the exact pending reservation.
  */
 abstract reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation>
+
+/**
+ * Return an active external-conversation mapping or reserve it together with
+ * authoritative Session ownership. A conflicting provisioning row rejects
+ * instead of exposing an unpublished Session.
+ * @param input - exact channel key, assignment, and new Session identity.
+ * @returns an existing active mapping or a paired publication reservation.
+ */
+abstract reserveChannelConversation(input: ReserveChannelConversationInput): Promise<ChannelConversationResolution>
+
+/**
+ * Idempotently admit one provider message before employee routing.
+ * @param input - exact provider key, sender, and text.
+ * @returns whether the receipt was inserted and its current durable state.
+ */
+abstract acceptInboundReceipt(input: AcceptInboundReceiptInput): Promise<AcceptInboundReceiptResult>
+
+/**
+ * Attach authorized employee, Session, and stable user-message identities.
+ * Repeating the exact transition is idempotent; disagreement rejects.
+ * @param input - receipt key and resolved route.
+ * @returns the processing receipt.
+ */
+abstract routeInboundReceipt(input: RouteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Record the committed reply before channel delivery.
+ * @param input - receipt key and exact reply text.
+ * @returns the completed receipt.
+ */
+abstract completeInboundReceipt(input: CompleteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Record a terminal processing failure before channel delivery.
+ * @param input - receipt key, stable failure code, and user-facing reply.
+ * @returns the failed receipt.
+ */
+abstract failInboundReceipt(input: FailInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Mark a completed or failed receipt delivered. Repeating the transition is idempotent.
+ * @param key - exact durable receipt key.
+ * @returns the replied receipt.
+ */
+abstract markInboundReceiptReplied(key: InboundReceiptKey): Promise<InboundReceiptRecord>
+
+/**
+ * Read one receipt by its complete provider key.
+ * @param key - exact durable receipt key.
+ * @returns the receipt, or `undefined` when it was never admitted.
+ */
+abstract getInboundReceipt(key: InboundReceiptKey): Promise<InboundReceiptRecord | undefined>
+
+/**
+ * List accepted work and terminal replies still awaiting delivery for one channel account.
+ * @param channelId - owning channel adapter.
+ * @param accountId - configured channel account.
+ * @returns unreplied receipts oldest first.
+ */
+abstract listPendingInboundReceipts(channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId): Promise<InboundReceiptRecord[]>
 
 /**
  * Read active Session ownership.
@@ -219,7 +317,7 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:210`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:368`](../../packages/corp/enterprise-directory/src/index.ts)
 
 <a id="ctxenterprisewebsessions--enterprisewebsessionservice"></a>
 
@@ -238,4 +336,20 @@ async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | u
 ```
 
 Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
+
+<a id="ctxenterprisewecomchannels--enterprisewecomchannels"></a>
+
+### `ctx.enterpriseWecomChannels` — `EnterpriseWecomChannels`
+
+Multi-bot WeCom private-chat runtime over durable corporate routing.
+
+```ts cordis-catalog
+/**
+ * Return credential-free status for every configured bot.
+ * @returns immutable status snapshots in configuration order.
+ */
+listStatuses(): readonly WecomBotStatus[]
+```
+
+Source: [`packages/corp/channel-wecom/src/index.ts:236`](../../packages/corp/channel-wecom/src/index.ts)
 <!-- END GENERATED cordis-surface -->

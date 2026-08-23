@@ -15,8 +15,10 @@ flowchart LR
   svc_enterpriseDirectory["ctx.enterpriseDirectory<br/>Corporate identity and Session ownership authority"]
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
+  pkg_channel_wecom["channel-wecom"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
   svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
+  svc_enterpriseWecomChannels["ctx.enterpriseWecomChannels<br/>WeCom private-chat channel runtime"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -222,6 +224,7 @@ flowchart LR
   pkg_attachment_local --> svc_attachments
   pkg_bash_local --> svc_shell
   pkg_bash_sandbox --> svc_shell
+  pkg_channel_wecom --> svc_enterpriseWecomChannels
   pkg_code_runtime --> svc_codeRuntime
   pkg_code_runtime_worker --> svc_codeRuntime
   pkg_commands --> svc_commands
@@ -343,6 +346,7 @@ flowchart LR
   svc_e2b --> pkg_fs_e2b
   svc_e2b --> pkg_subprocess_e2b
   svc_enterpriseAuth --> pkg_enterprise_web_auth
+  svc_enterpriseDirectory --> pkg_channel_wecom
   svc_enterpriseDirectory --> pkg_enterprise_conversation
   svc_enterpriseDirectory --> pkg_enterprise_web_auth
   svc_fs --> pkg_tool_fs
@@ -441,9 +445,10 @@ flowchart LR
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | The UMS provider validates employee credentials and keeps provider tokens inside a short-lived server-side grant; the Web adapter consumes only the trusted identity tuple. |
-| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
+| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`channel-wecom`](../packages/corp/channel-wecom) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
 | `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | - | - | The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal. |
 | `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | - | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
+| `ctx.enterpriseWecomChannels` | `core` | [`channel-wecom`](../packages/corp/channel-wecom) | - | - | - | Runs official AI Bot WebSocket clients, admits durable receipts, resolves bound employees, and delegates exact FIFO turns to the corporate conversation service. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |

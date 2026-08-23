@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-24-wecom-private-channel.md
+2026-08-24-wecom-private-channel.md: 822bd025212361e63a2d5895c9f6279b86af6174
+2026-08-24-wecom-private-channel.zh.md: 6af23a75029652842c5a79694fc322b20ffbd223

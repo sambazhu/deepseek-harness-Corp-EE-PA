@@ -5,14 +5,19 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { MessageId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   assistantProfileId,
   employeeAssistantId,
   employeeExtensionRevisionId,
   employeeId,
+  enterpriseChannelAccountId,
+  enterpriseChannelConversationId,
   enterpriseChannelId,
   enterpriseIdentitySubject,
+  enterpriseInboundMessageId,
+  identitySubjectId,
   modelPolicyId,
   type EnterprisePrincipal,
   type EnterpriseRole,
@@ -20,15 +25,26 @@ import {
 import EnterpriseDirectory, {
   EnterpriseDirectoryError,
   type AssignEmployeeAssistantInput,
+  type AcceptInboundReceiptInput,
+  type AcceptInboundReceiptResult,
   type AssistantProfileRecord,
   type BindIdentityInput,
+  type ChannelConversationBindingRecord,
+  type ChannelConversationResolution,
+  type CompleteInboundReceiptInput,
   type CreateAssistantProfileInput,
   type CreateEmployeeInput,
   type EmployeeAssistantRecord,
   type EmployeeRecord,
   type EnterpriseRecordStatus,
+  type FailInboundReceiptInput,
+  type InboundReceiptKey,
+  type InboundReceiptRecord,
+  type InboundReceiptState,
+  type ReserveChannelConversationInput,
   type ReserveSessionOwnershipInput,
   type ResolveOrProvisionPrincipalInput,
+  type RouteInboundReceiptInput,
   type SessionOwnershipRecord,
   type SessionOwnershipReservation,
 } from '@deepseek-ai/dsh-enterprise-directory'
@@ -102,6 +118,35 @@ interface OwnershipRow {
   readonly extension_revision_id: string | null
   readonly created_at: number
   readonly activated_at: number | null
+}
+
+interface ChannelConversationRow {
+  readonly channel_id: string
+  readonly channel_account_id: string
+  readonly channel_conversation_id: string
+  readonly reservation_id: string
+  readonly state: string
+  readonly employee_assistant_id: string
+  readonly employee_id: string
+  readonly session_id: string
+  readonly created_at: number
+  readonly activated_at: number | null
+}
+
+interface InboundReceiptRow {
+  readonly channel_id: string
+  readonly channel_account_id: string
+  readonly inbound_message_id: string
+  readonly sender_subject_id: string
+  readonly prompt_text: string
+  readonly state: string
+  readonly employee_id: string | null
+  readonly session_id: string | null
+  readonly user_message_id: string | null
+  readonly reply_text: string | null
+  readonly failure_code: string | null
+  readonly created_at: number
+  readonly updated_at: number
 }
 
 const DISPLAY_NAME_MAX_LENGTH = 200
@@ -207,6 +252,47 @@ function ownershipRecord(row: OwnershipRow): SessionOwnershipRecord {
   return Object.freeze({ ...pendingOwnership(row), activatedAt: row.activated_at })
 }
 
+function channelConversationRecord(row: ChannelConversationRow): ChannelConversationBindingRecord {
+  /* v8 ignore next 3 -- reserveChannelConversation checks this row is active before converting it. */
+  if (row.state !== 'active' || row.activated_at === null) {
+    throw new Error(`channel conversation "${row.channel_id}/${row.channel_account_id}/${row.channel_conversation_id}" is not active`)
+  }
+  return Object.freeze({
+    channelId: enterpriseChannelId(row.channel_id),
+    channelAccountId: enterpriseChannelAccountId(row.channel_account_id),
+    channelConversationId: enterpriseChannelConversationId(row.channel_conversation_id),
+    employeeAssistantId: employeeAssistantId(row.employee_assistant_id),
+    employeeId: employeeId(row.employee_id),
+    sessionId: SessionId(row.session_id),
+    createdAt: row.created_at,
+    activatedAt: row.activated_at,
+  })
+}
+
+function inboundReceiptState(value: string): InboundReceiptState {
+  if (value === 'accepted' || value === 'processing' || value === 'completed'
+    || value === 'failed' || value === 'replied') return value
+  throw new Error(`invalid durable inbound receipt state "${value}"`)
+}
+
+function inboundReceiptRecord(row: InboundReceiptRow): InboundReceiptRecord {
+  return Object.freeze({
+    channelId: enterpriseChannelId(row.channel_id),
+    channelAccountId: enterpriseChannelAccountId(row.channel_account_id),
+    inboundMessageId: enterpriseInboundMessageId(row.inbound_message_id),
+    senderSubjectId: identitySubjectId(row.sender_subject_id),
+    promptText: row.prompt_text,
+    state: inboundReceiptState(row.state),
+    ...(row.employee_id === null ? {} : { employeeId: employeeId(row.employee_id) }),
+    ...(row.session_id === null ? {} : { sessionId: SessionId(row.session_id) }),
+    ...(row.user_message_id === null ? {} : { userMessageId: MessageId(row.user_message_id) }),
+    ...(row.reply_text === null ? {} : { replyText: row.reply_text }),
+    ...(row.failure_code === null ? {} : { failureCode: row.failure_code }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  })
+}
+
 function one<T>(statement: StatementSync & { readonly __row?: T }, ...values: SQLInputValue[]): T | undefined {
   return statement.get(...values) as T | undefined
 }
@@ -248,9 +334,11 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
     } catch (error: unknown) {
       try {
         db.exec('ROLLBACK')
+      /* v8 ignore start -- rollback failure requires a second SQLite or storage fault while preserving the operation failure. */
       } catch {
         // Preserve the operation failure.
       }
+      /* v8 ignore stop */
       throw error
     }
   }
@@ -277,6 +365,7 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
     const result = this.database().prepare('UPDATE employees SET status = ?, updated_at = ? WHERE id = ?').run(status, now, id)
     if (result.changes !== 1) throw new EnterpriseDirectoryError('not-found', `employee "${id}" was not found`)
     const row = one<EmployeeRow>(this.database().prepare('SELECT * FROM employees WHERE id = ?'), id)
+    /* v8 ignore next -- the owned schema has no delete trigger and this connection just updated the same primary key. */
     if (row === undefined) throw new EnterpriseDirectoryError('invalid-state', `employee "${id}" disappeared after update`)
     return employeeRecord(row)
   }
@@ -394,6 +483,17 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
     return row === undefined ? undefined : assistantRecord(row)
   }
 
+  override async findEmployeeAssistant(
+    employee: ReturnType<typeof employeeId>,
+    profile: ReturnType<typeof assistantProfileId>,
+  ): Promise<EmployeeAssistantRecord | undefined> {
+    await this.operationBoundary()
+    const row = one<AssistantRow>(this.database().prepare(
+      'SELECT * FROM employee_assistants WHERE employee_id = ? AND profile_id = ?',
+    ), employee, profile)
+    return row === undefined ? undefined : assistantRecord(row)
+  }
+
   override async reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation> {
     await this.operationBoundary()
     const reservationId = randomUUID()
@@ -414,6 +514,7 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
       db.prepare('INSERT INTO session_ownership VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(input.sessionId, reservationId, 'provisioning', source.id, source.employee_id, input.channelId, source.workspace, source.agent_preset, source.model_policy_id, source.extension_revision_id, now, null)
       const inserted = one<OwnershipRow>(db.prepare('SELECT * FROM session_ownership WHERE session_id = ?'), input.sessionId)
+      /* v8 ignore next -- the insert and select share one immediate transaction on the owned schema. */
       if (inserted === undefined) throw new EnterpriseDirectoryError('invalid-state', `Session ownership "${input.sessionId}" disappeared after reservation`)
       return inserted
     })
@@ -433,6 +534,235 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
         this.database().prepare('DELETE FROM session_ownership WHERE session_id = ? AND reservation_id = ?').run(input.sessionId, reservationId)
       },
     })
+  }
+
+  override async reserveChannelConversation(input: ReserveChannelConversationInput): Promise<ChannelConversationResolution> {
+    await this.operationBoundary()
+    const reservationId = randomUUID()
+    const result = this.transaction((db) => {
+      const existing = one<ChannelConversationRow>(db.prepare(`
+        SELECT * FROM channel_conversation_bindings
+        WHERE channel_id = ? AND channel_account_id = ? AND channel_conversation_id = ?
+      `), input.channelId, input.channelAccountId, input.channelConversationId)
+      if (existing !== undefined) {
+        if (existing.state !== 'active' || existing.activated_at === null) {
+          throw new EnterpriseDirectoryError('conflict', 'channel conversation is already being provisioned')
+        }
+        const binding = channelConversationRecord(existing)
+        const requested = one<AssistantRow>(db.prepare('SELECT * FROM employee_assistants WHERE id = ?'), input.employeeAssistantId)
+        if (requested === undefined) throw new EnterpriseDirectoryError('not-found', `employee assistant "${input.employeeAssistantId}" was not found`)
+        if (binding.employeeId !== requested.employee_id || binding.employeeAssistantId !== input.employeeAssistantId) {
+          throw new EnterpriseDirectoryError('ownership-mismatch', 'channel conversation is bound to another employee assistant')
+        }
+        return { kind: 'existing' as const, binding }
+      }
+
+      const source = one<AssistantRow & { employee_status: string; profile_status: string; agent_preset: string; model_policy_id: string }>(db.prepare(`
+        SELECT a.*, e.status AS employee_status, p.status AS profile_status,
+               p.agent_preset, p.model_policy_id
+        FROM employee_assistants a
+        JOIN employees e ON e.id = a.employee_id
+        JOIN assistant_profiles p ON p.id = a.profile_id
+        WHERE a.id = ?
+      `), input.employeeAssistantId)
+      if (source === undefined) throw new EnterpriseDirectoryError('not-found', `employee assistant "${input.employeeAssistantId}" was not found`)
+      if (source.status !== 'active' || source.employee_status !== 'active' || source.profile_status !== 'active') {
+        throw new EnterpriseDirectoryError('disabled', `employee assistant "${input.employeeAssistantId}" is disabled by its assignment, employee, or profile`)
+      }
+      const now = Date.now()
+      db.prepare('INSERT INTO session_ownership VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.sessionId, reservationId, 'provisioning', source.id, source.employee_id, input.channelId, source.workspace, source.agent_preset, source.model_policy_id, source.extension_revision_id, now, null)
+      db.prepare('INSERT INTO channel_conversation_bindings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.channelId, input.channelAccountId, input.channelConversationId, reservationId, 'provisioning', source.id, source.employee_id, input.sessionId, now, null)
+      const ownership = one<OwnershipRow>(db.prepare('SELECT * FROM session_ownership WHERE session_id = ?'), input.sessionId)
+      const binding = one<ChannelConversationRow>(db.prepare(`
+        SELECT * FROM channel_conversation_bindings
+        WHERE channel_id = ? AND channel_account_id = ? AND channel_conversation_id = ?
+      `), input.channelId, input.channelAccountId, input.channelConversationId)
+      /* v8 ignore next 3 -- both rows were inserted in this immediate transaction and the owned schema has no delete triggers. */
+      if (ownership === undefined || binding === undefined) {
+        throw new EnterpriseDirectoryError('invalid-state', 'channel conversation reservation disappeared after insertion')
+      }
+      return { kind: 'reserved' as const, ownership, binding }
+    })
+    if (result.kind === 'existing') return result
+
+    let rolledBack = false
+    const ownership = pendingOwnership(result.ownership)
+    const binding = Object.freeze({
+      channelId: enterpriseChannelId(result.binding.channel_id),
+      channelAccountId: enterpriseChannelAccountId(result.binding.channel_account_id),
+      channelConversationId: enterpriseChannelConversationId(result.binding.channel_conversation_id),
+      employeeAssistantId: employeeAssistantId(result.binding.employee_assistant_id),
+      employeeId: employeeId(result.binding.employee_id),
+      sessionId: SessionId(result.binding.session_id),
+      createdAt: result.binding.created_at,
+    })
+    return Object.freeze({
+      kind: 'reserved' as const,
+      binding,
+      ownership,
+      commit: () => {
+        if (rolledBack) throw new EnterpriseDirectoryError('invalid-state', `channel conversation reservation "${input.sessionId}" was already rolled back`)
+        this.transaction((db) => {
+          const activatedAt = Date.now()
+          const ownershipUpdate = db.prepare("UPDATE session_ownership SET state = 'active', activated_at = ? WHERE session_id = ? AND reservation_id = ? AND state = 'provisioning'")
+            .run(activatedAt, input.sessionId, reservationId)
+          const bindingUpdate = db.prepare("UPDATE channel_conversation_bindings SET state = 'active', activated_at = ? WHERE session_id = ? AND reservation_id = ? AND state = 'provisioning'")
+            .run(activatedAt, input.sessionId, reservationId)
+          if (ownershipUpdate.changes !== 1 || bindingUpdate.changes !== 1) {
+            throw new EnterpriseDirectoryError('invalid-state', `channel conversation reservation "${input.sessionId}" is no longer pending`)
+          }
+        })
+      },
+      rollback: () => {
+        if (rolledBack) return
+        rolledBack = true
+        this.transaction((db) => {
+          db.prepare('DELETE FROM channel_conversation_bindings WHERE session_id = ? AND reservation_id = ?')
+            .run(input.sessionId, reservationId)
+          db.prepare('DELETE FROM session_ownership WHERE session_id = ? AND reservation_id = ?')
+            .run(input.sessionId, reservationId)
+        })
+      },
+    })
+  }
+
+  override async acceptInboundReceipt(input: AcceptInboundReceiptInput): Promise<AcceptInboundReceiptResult> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const statement = db.prepare(`
+        SELECT * FROM inbound_receipts
+        WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ?
+      `)
+      const existing = one<InboundReceiptRow>(statement, input.channelId, input.channelAccountId, input.inboundMessageId)
+      if (existing !== undefined) {
+        if (existing.sender_subject_id !== input.senderSubjectId || existing.prompt_text !== input.promptText) {
+          throw new EnterpriseDirectoryError('conflict', 'inbound message identity was replayed with different sender or text')
+        }
+        return Object.freeze({ created: false, receipt: inboundReceiptRecord(existing) })
+      }
+      const now = Date.now()
+      db.prepare('INSERT INTO inbound_receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.channelId, input.channelAccountId, input.inboundMessageId, input.senderSubjectId, input.promptText, 'accepted', null, null, null, null, null, now, now)
+      const inserted = one<InboundReceiptRow>(statement, input.channelId, input.channelAccountId, input.inboundMessageId)
+      /* v8 ignore next -- the insert and select share one immediate transaction on the owned schema. */
+      if (inserted === undefined) throw new EnterpriseDirectoryError('invalid-state', 'inbound receipt disappeared after admission')
+      return Object.freeze({ created: true, receipt: inboundReceiptRecord(inserted) })
+    })
+  }
+
+  private receiptRow(db: DatabaseSync, key: InboundReceiptKey): InboundReceiptRow {
+    const row = one<InboundReceiptRow>(db.prepare(`
+      SELECT * FROM inbound_receipts
+      WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ?
+    `), key.channelId, key.channelAccountId, key.inboundMessageId)
+    if (row === undefined) throw new EnterpriseDirectoryError('not-found', `inbound receipt "${key.inboundMessageId}" was not found`)
+    return row
+  }
+
+  override async routeInboundReceipt(input: RouteInboundReceiptInput): Promise<InboundReceiptRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const current = this.receiptRow(db, input)
+      if (current.state === 'processing' || current.state === 'completed' || current.state === 'replied') {
+        if (current.employee_id !== input.employeeId || current.session_id !== input.sessionId
+          || current.user_message_id !== input.userMessageId) {
+          throw new EnterpriseDirectoryError('conflict', 'inbound receipt is already routed to different identities')
+        }
+        return inboundReceiptRecord(current)
+      }
+      if (current.state !== 'accepted') throw new EnterpriseDirectoryError('invalid-state', `inbound receipt "${input.inboundMessageId}" cannot be routed from ${current.state}`)
+      db.prepare(`
+        UPDATE inbound_receipts
+        SET state = 'processing', employee_id = ?, session_id = ?, user_message_id = ?, updated_at = ?
+        WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ? AND state = 'accepted'
+      `).run(input.employeeId, input.sessionId, input.userMessageId, Date.now(), input.channelId, input.channelAccountId, input.inboundMessageId)
+      return inboundReceiptRecord(this.receiptRow(db, input))
+    })
+  }
+
+  override async completeInboundReceipt(input: CompleteInboundReceiptInput): Promise<InboundReceiptRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const current = this.receiptRow(db, input)
+      if (current.state === 'completed' || current.state === 'replied') {
+        if (current.reply_text !== input.replyText || current.failure_code !== null) {
+          throw new EnterpriseDirectoryError('conflict', 'inbound receipt already has a different terminal reply')
+        }
+        return inboundReceiptRecord(current)
+      }
+      if (current.state !== 'processing') throw new EnterpriseDirectoryError('invalid-state', `inbound receipt "${input.inboundMessageId}" cannot complete from ${current.state}`)
+      db.prepare(`
+        UPDATE inbound_receipts SET state = 'completed', reply_text = ?, updated_at = ?
+        WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ? AND state = 'processing'
+      `).run(input.replyText, Date.now(), input.channelId, input.channelAccountId, input.inboundMessageId)
+      return inboundReceiptRecord(this.receiptRow(db, input))
+    })
+  }
+
+  override async failInboundReceipt(input: FailInboundReceiptInput): Promise<InboundReceiptRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const current = this.receiptRow(db, input)
+      if (current.state === 'failed' || current.state === 'replied') {
+        if (current.reply_text !== input.replyText || current.failure_code !== input.failureCode) {
+          throw new EnterpriseDirectoryError('conflict', 'inbound receipt already has a different terminal failure')
+        }
+        return inboundReceiptRecord(current)
+      }
+      if (current.state !== 'accepted' && current.state !== 'processing') {
+        throw new EnterpriseDirectoryError('invalid-state', `inbound receipt "${input.inboundMessageId}" cannot fail from ${current.state}`)
+      }
+      db.prepare(`
+        UPDATE inbound_receipts SET state = 'failed', reply_text = ?, failure_code = ?, updated_at = ?
+        WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ? AND state IN ('accepted', 'processing')
+      `).run(input.replyText, input.failureCode, Date.now(), input.channelId, input.channelAccountId, input.inboundMessageId)
+      return inboundReceiptRecord(this.receiptRow(db, input))
+    })
+  }
+
+  override async markInboundReceiptReplied(key: InboundReceiptKey): Promise<InboundReceiptRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const current = this.receiptRow(db, key)
+      if (current.state === 'replied') return inboundReceiptRecord(current)
+      if (current.state !== 'completed' && current.state !== 'failed') {
+        throw new EnterpriseDirectoryError('invalid-state', `inbound receipt "${key.inboundMessageId}" cannot be marked replied from ${current.state}`)
+      }
+      db.prepare(`
+        UPDATE inbound_receipts SET state = 'replied', updated_at = ?
+        WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ? AND state IN ('completed', 'failed')
+      `).run(Date.now(), key.channelId, key.channelAccountId, key.inboundMessageId)
+      return inboundReceiptRecord(this.receiptRow(db, key))
+    })
+  }
+
+  override async getInboundReceipt(key: InboundReceiptKey): Promise<InboundReceiptRecord | undefined> {
+    await this.operationBoundary()
+    const row = one<InboundReceiptRow>(this.database().prepare(`
+      SELECT * FROM inbound_receipts
+      WHERE channel_id = ? AND channel_account_id = ? AND inbound_message_id = ?
+    `), key.channelId, key.channelAccountId, key.inboundMessageId)
+    return row === undefined ? undefined : inboundReceiptRecord(row)
+  }
+
+  /**
+   * List every durable receipt that still requires processing or delivery.
+   * @param channel - exact channel adapter id.
+   * @param account - exact provider account id.
+   * @returns receipts ordered by admission time and provider message id.
+   */
+  override async listPendingInboundReceipts(
+    channel: ReturnType<typeof enterpriseChannelId>,
+    account: ReturnType<typeof enterpriseChannelAccountId>,
+  ): Promise<InboundReceiptRecord[]> {
+    await this.operationBoundary()
+    return all<InboundReceiptRow>(this.database().prepare(`
+      SELECT * FROM inbound_receipts
+      WHERE channel_id = ? AND channel_account_id = ? AND state != 'replied'
+      ORDER BY created_at, inbound_message_id
+    `), channel, account).map(inboundReceiptRecord)
   }
 
   override async getSessionOwnership(id: SessionId): Promise<SessionOwnershipRecord | undefined> {

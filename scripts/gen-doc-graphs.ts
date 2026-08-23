@@ -113,7 +113,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Corporate identity and Session ownership authority',
     mode: 'seam',
     implementations: ['enterprise-directory-sqlite'],
-    consumers: ['enterprise-conversation', 'enterprise-web-auth'],
+    consumers: ['enterprise-conversation', 'enterprise-web-auth', 'channel-wecom'],
     note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
   },
   {
@@ -129,6 +129,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Authenticated corporate Web session service',
     mode: 'core',
     note: 'Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run.',
+  },
+  {
+    key: 'enterpriseWecomChannels',
+    pkg: 'channel-wecom',
+    title: 'WeCom private-chat channel runtime',
+    mode: 'core',
+    note: 'Runs official AI Bot WebSocket clients, admits durable receipts, resolves bound employees, and delegates exact FIFO turns to the corporate conversation service.',
   },
   {
     key: 'attachments',

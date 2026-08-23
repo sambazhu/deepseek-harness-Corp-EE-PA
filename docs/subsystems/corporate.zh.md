@@ -8,7 +8,7 @@
 
 ## 身份
 
-`EmployeeId`、`AssistantProfileId` 和 `EmployeeAssistantId` 是以 UUID 为底层值的不透明标识。`EnterpriseChannelId` 和 `ModelPolicyId` 是经过校验的部署内符号标识。`EnterpriseIdentitySubject` 包含可信适配器提供的精确已配置 provider 与 subject 二元组。UMS provider 使用登录响应中永久稳定的 `data.id` 作为 subject；账号和展示元数据不授予权限。目录解析返回不可变的 `EnterprisePrincipal`，其中的角色由目录负责。
+`EmployeeId`、`AssistantProfileId` 和 `EmployeeAssistantId` 是以 UUID 为底层值的不透明标识。`EnterpriseChannelId` 和 `ModelPolicyId` 是经过校验的部署内符号标识。渠道账号、会话和入站消息 id 是有长度上限的不透明值，永远不会成为内部员工 id。`EnterpriseIdentitySubject` 包含可信适配器提供的精确已配置 provider 与 subject 二元组。UMS provider 使用登录响应中永久稳定的 `data.id` 作为 subject；企微适配器使用 bot 作用域的 JSON 二元组 `[botId, userid]`。账号和展示元数据不授予权限。目录解析返回不可变的 `EnterprisePrincipal`，其中的角色由目录负责。
 
 ## Web 认证
 
@@ -26,6 +26,8 @@
 | `AssistantProfileRecord` | 管理员维护的 preset 与模型策略选择。 |
 | `EmployeeAssistantRecord` | 员工分配记录，包含规范工作区和可选扩展修订。 |
 | `SessionOwnershipRecord` | 单个 Session 的权威员工、渠道、工作区、preset、模型策略和扩展快照。 |
+| `ChannelConversationBindingRecord` | 从一个渠道账号/会话到员工归属 Session 的原子映射。 |
+| `InboundReceiptRecord` | 持久化 provider 消息准入、精确 Harness 输入标识、终态回复和投递状态。 |
 
 SQLite provider 将每个工作区派生为 `<tenantRoot>/<employeeId>/workspace`。目录在预留 Session 前拒绝已停用的员工、配置和分配记录。
 
@@ -35,7 +37,15 @@ SQLite provider 将每个工作区派生为 `<tenantRoot>/<employeeId>/workspace
 
 ## 授权会话
 
-每个创建、恢复、提示、取消和列举操作都接收 `EnterprisePrincipal`，并在读取或驱动 Session 前检查有效所有权。恢复还要求持久 Session header 的工作区和 preset 与所有权快照一致。Web 与企微使用不同渠道 id，因此两端会话保持分离，同时共享同一员工助理分配。
+每个创建、恢复、提示、取消和列举操作都接收 `EnterprisePrincipal`，并在读取或驱动 Session 前检查有效所有权。恢复还要求持久 Session header 的工作区和 preset 与所有权快照一致。Web 与企微使用不同渠道 id，因此两端会话保持分离，同时共享同一员工助理分配。渠道绑定与其 Session 所有权在一个 SQLite 事务中发布；未发布 Agent 不会留下任何一半处于 active 状态。
+
+## 企微私聊渠道
+
+`ctx.enterpriseWecomChannels` 为每个已配置机器人运行一个官方 AI Bot WebSocket 客户端。机器人选择管理员拥有的助理 profile，并通过 `ctx.credentials` 解析 secret。入站私聊文本通过预先绑定的 `(botId, userid)` subject 授权；未知或已禁用员工不会产生 Agent。群聊和非文本帧会在目录会话查询前收到固定渠道错误。
+
+适配器在路由前把 `(botId, msgid)` 写为持久回执。随后解析员工分配，选择 bot/用户渠道 Session，预留一个稳定的 Harness `MessageId`，并等待由该精确输入选定的完整日志轮次。同一 bot/用户二元组的消息按 FIFO 执行。重复的运行中或已完成帧观察原任务并重放其最终回复，不新增模型轮次。
+
+accepted、processing、completed 和 failed 回执会在重连或进程重启后恢复。已提交的回执回复是传输重试的权威值。投递为至少一次，因为进程可能在企微接受回复后、SQLite 提交 `replied` 状态前停止。首个渠道只支持私聊文本，并为每个 bot/用户二元组保留一个当前 Session。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -78,6 +88,15 @@ The sole corporate Consumer of Agent creation, resume, prompt, cancellation, and
 async create(principal: EnterprisePrincipal, input: CreateEnterpriseConversationInput): Promise<EnterpriseConversation>
 
 /**
+ * Resolve or create one channel-local conversation under the authenticated
+ * employee's assignment for the account-selected profile.
+ * @param principal - authenticated active employee.
+ * @param input - profile and exact external conversation identities.
+ * @returns the active Session and ownership snapshot.
+ */
+resolveChannelConversation(principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput): Promise<EnterpriseConversation>
+
+/**
  * Resume an employee-owned Session when cold, or return its live identity.
  * @param principal - authenticated active employee.
  * @param id - owned Session identity.
@@ -93,6 +112,17 @@ async resume(principal: EnterprisePrincipal, id: SessionId): Promise<EnterpriseC
  * @returns the accepted message identity.
  */
 async prompt(principal: EnterprisePrincipal, id: SessionId, text: string): Promise<EnterprisePromptAcceptance>
+
+/**
+ * Admit or recover one exact identified follow-up and wait for its whole
+ * durable turn to close. Repeated calls share one live operation and never
+ * append a second user message for the same pending or committed identity.
+ * @param principal - authenticated active employee.
+ * @param id - owned Session identity.
+ * @param input - exact user-message identity, text, and optional cancellation.
+ * @returns the selected turn's durable closing reason and final assistant text.
+ */
+runTurn(principal: EnterprisePrincipal, id: SessionId, input: RunEnterpriseTurnInput): Promise<EnterpriseTurnResult>
 
 /**
  * Cancel the active turn of an authorized live Session without resuming a cold one.
@@ -112,7 +142,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:55`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:143`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -187,11 +217,79 @@ abstract assignEmployeeAssistant(input: AssignEmployeeAssistantInput): Promise<E
 abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistantRecord | undefined>
 
 /**
+ * Find one employee's assignment for an administrator-owned profile.
+ * @param employee - authenticated employee identity.
+ * @param profile - bot-selected assistant profile.
+ * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
+ */
+abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+/**
  * Prepare authoritative Session ownership before Agent creation.
  * @param input - Session, assignment, and channel identities.
  * @returns a capability for the exact pending reservation.
  */
 abstract reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation>
+
+/**
+ * Return an active external-conversation mapping or reserve it together with
+ * authoritative Session ownership. A conflicting provisioning row rejects
+ * instead of exposing an unpublished Session.
+ * @param input - exact channel key, assignment, and new Session identity.
+ * @returns an existing active mapping or a paired publication reservation.
+ */
+abstract reserveChannelConversation(input: ReserveChannelConversationInput): Promise<ChannelConversationResolution>
+
+/**
+ * Idempotently admit one provider message before employee routing.
+ * @param input - exact provider key, sender, and text.
+ * @returns whether the receipt was inserted and its current durable state.
+ */
+abstract acceptInboundReceipt(input: AcceptInboundReceiptInput): Promise<AcceptInboundReceiptResult>
+
+/**
+ * Attach authorized employee, Session, and stable user-message identities.
+ * Repeating the exact transition is idempotent; disagreement rejects.
+ * @param input - receipt key and resolved route.
+ * @returns the processing receipt.
+ */
+abstract routeInboundReceipt(input: RouteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Record the committed reply before channel delivery.
+ * @param input - receipt key and exact reply text.
+ * @returns the completed receipt.
+ */
+abstract completeInboundReceipt(input: CompleteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Record a terminal processing failure before channel delivery.
+ * @param input - receipt key, stable failure code, and user-facing reply.
+ * @returns the failed receipt.
+ */
+abstract failInboundReceipt(input: FailInboundReceiptInput): Promise<InboundReceiptRecord>
+
+/**
+ * Mark a completed or failed receipt delivered. Repeating the transition is idempotent.
+ * @param key - exact durable receipt key.
+ * @returns the replied receipt.
+ */
+abstract markInboundReceiptReplied(key: InboundReceiptKey): Promise<InboundReceiptRecord>
+
+/**
+ * Read one receipt by its complete provider key.
+ * @param key - exact durable receipt key.
+ * @returns the receipt, or `undefined` when it was never admitted.
+ */
+abstract getInboundReceipt(key: InboundReceiptKey): Promise<InboundReceiptRecord | undefined>
+
+/**
+ * List accepted work and terminal replies still awaiting delivery for one channel account.
+ * @param channelId - owning channel adapter.
+ * @param accountId - configured channel account.
+ * @returns unreplied receipts oldest first.
+ */
+abstract listPendingInboundReceipts(channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId): Promise<InboundReceiptRecord[]>
 
 /**
  * Read active Session ownership.
@@ -219,7 +317,7 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:210`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:368`](../../packages/corp/enterprise-directory/src/index.ts)
 
 <a id="ctxenterprisewebsessions--enterprisewebsessionservice"></a>
 
@@ -238,4 +336,20 @@ async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | u
 ```
 
 Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
+
+<a id="ctxenterprisewecomchannels--enterprisewecomchannels"></a>
+
+### `ctx.enterpriseWecomChannels` — `EnterpriseWecomChannels`
+
+Multi-bot WeCom private-chat runtime over durable corporate routing.
+
+```ts cordis-catalog
+/**
+ * Return credential-free status for every configured bot.
+ * @returns immutable status snapshots in configuration order.
+ */
+listStatuses(): readonly WecomBotStatus[]
+```
+
+Source: [`packages/corp/channel-wecom/src/index.ts:236`](../../packages/corp/channel-wecom/src/index.ts)
 <!-- END GENERATED cordis-surface -->

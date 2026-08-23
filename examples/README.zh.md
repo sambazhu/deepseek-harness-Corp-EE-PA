@@ -27,3 +27,7 @@
 ## acp-agent
 
 面向程序化客户端的 ACP（Agent Client Protocol）自动化服务器，支持会话、权限和取消操作。详见 [ACP 示例参考](acp-agent/README.md)。
+
+## wecom-employee
+
+企业企微私聊渠道、官方 SDK 协议与 SQLite 目录的无密钥真实 Loader 组合。详见[企微员工渠道快照](wecom-employee/README.md)。

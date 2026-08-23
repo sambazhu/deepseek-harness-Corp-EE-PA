@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`ctx.enterpriseDirectory` 的 SQLite provider。它维护独立的单调版本数据库，使用前校验 application id，启用外键和持久化日志，并把每个员工助理工作区固定派生为 `<tenantRoot>/<employeeId>/workspace`。Session 所有权通过 `provisioning → active` 的比较并设置状态转换记录。
+`ctx.enterpriseDirectory` 的 SQLite provider。Schema 版本 2 维护独立的单调版本数据库，使用前校验 application id，启用外键和持久化日志，并把每个员工助理工作区固定派生为 `<tenantRoot>/<employeeId>/workspace`。渠道绑定与 Session 所有权会原子发布，入站消息处理通过持久回执状态转换记录。
 
 启动协调只删除没有物化 Session 的未发布预留。如果待提交预留已经存在持久化 Session，启动会失败并要求运维协调，不猜测所有权是否已经提交。
 

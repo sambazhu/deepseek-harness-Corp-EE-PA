@@ -1,0 +1,7 @@
+{
+  "name": "wecom-employee-example",
+  "description": "Keyless real-Loader WeCom employee-channel composition",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module"
+}

@@ -1,0 +1,13 @@
+# The snapshot supplies a deterministic credential provider and conversation
+# Consumer while retaining the production SQLite directory and WeCom channel.
+- id: credentials
+  name: ./fixture-credentials.ts
+
+- id: directory
+  name: '@deepseek-ai/dsh-enterprise-directory-sqlite'
+  config:
+    path: ':memory:'
+    tenantRoot: /data/dsh/tenants
+
+- id: conversations
+  name: ./fixture-conversations.ts
