@@ -18,6 +18,8 @@ Source: [`packages/corp`](../../packages/corp)
 
 `ctx.enterpriseWebWorkbench` retains the standard Web UI as the employee workbench and resolves one authenticated employee API view for HTTP, Typert-interceptor, and WebSocket connections. That view exposes only Sessions, search results, workspaces, attachments, exports, and events owned by the current `employeeId`; Host files, settings, credentials, model configuration, and remote extension APIs not explicitly admitted are unavailable to employees.
 
+An enterprise `settings.yaml` must not contain a `ui-onboarding` section because this build does not register that Host settings namespace; remove the section before startup. Welcome-notice acknowledgement is browser-local under `dsh.ui-onboarding.welcomeNoticeVersion`, and unavailable browser storage limits acknowledgement to the current page lifetime without granting employees settings-write access.
+
 New Web conversations are created through `ctx.enterpriseConversations` with `channelId=web`, so they reuse the corporate profile, model policy, workspace, and resume checks. The Session list projects both Web and WeCom Sessions owned by the employee. A WeCom Session is history-readable in Web, while prompt, cancel, rename, fork, archive, and interaction-response operations are rejected server-side; the client read-only marker is presentation and never substitutes for Host authorization.
 
 `dsh-enterprise-web-shell` shows the employee name returned by the UMS login grant in the standard Web frame and links WeCom bot binding and logout. Department fields do not grant authority and are deferred to UMS directory synchronization for display.

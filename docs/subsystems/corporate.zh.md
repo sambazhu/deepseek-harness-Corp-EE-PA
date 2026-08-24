@@ -18,6 +18,8 @@
 
 `ctx.enterpriseWebWorkbench` 把原 Web 主界面保留为员工工作台，并为 HTTP、Typert interceptor 和 WebSocket 连接解析同一个经过认证的员工 API 视图。该视图只列出归属当前 `employeeId` 的 Session、搜索结果、工作区、附件、导出和事件；Host 文件、设置、凭据、模型配置和未明确开放的远程扩展 API 对员工不可用。
 
+企业 `settings.yaml` 禁止包含 `ui-onboarding` section，因为当前构建不注册该 Host 设置 namespace；启动前必须删除该 section。欢迎声明确认状态以 `dsh.ui-onboarding.welcomeNoticeVersion` 保存在浏览器本地；浏览器存储不可用时，确认状态仅保留到当前页面生命周期结束，员工仍不会获得设置写入权限。
+
 Web 新会话通过 `ctx.enterpriseConversations` 创建并记录 `channelId=web`，因此复用企业 profile、模型策略、workspace 和恢复检查。会话列表同时投影该员工的 Web 与企微 Session。企微 Session 在 Web 中可以读取历史，但输入、取消、重命名、分叉、归档和交互应答会被服务端拒绝；客户端的只读标记只负责呈现，不能替代服务端授权。
 
 `dsh-enterprise-web-shell` 在原 Web frame 顶部显示 UMS 登录 grant 返回的员工姓名，并链接企微机器人绑定页和退出操作。部门信息不参与授权，后续由 UMS 目录同步补充展示。
