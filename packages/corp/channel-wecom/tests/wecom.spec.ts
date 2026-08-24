@@ -11,16 +11,19 @@ import {
   identitySubjectId,
 } from '@deepseek-ai/dsh-enterprise-identity'
 import EnterpriseWecomChannels, { wecomIdentitySubject, type Config } from '@deepseek-ai/dsh-channel-wecom'
-import type { WecomBotRuntime, WecomMessageFrame } from '../src/runtime.ts'
+import { WecomBotRuntime, type WecomMessageFrame } from '../src/runtime.ts'
 import { callback, setupDirect, waitFor, type WecomHarness, type WireFrame } from './fixture.ts'
 
 let active: WecomHarness | undefined
 
 interface ChannelInternals {
-  readonly runtimes: Map<string, WecomBotRuntime>
+  readonly runtimes: Map<string, { readonly runtime?: WecomBotRuntime }>
   readonly shutdown: AbortController
+  readonly accountOperations: Map<string, Promise<void>>
   readonly receiptTasks: Map<string, Promise<void>>
   readonly conversationQueues: Map<string, Promise<void>>
+  runtimeSpec(account: NonNullable<Awaited<ReturnType<Context['enterpriseDirectory']['getEmployeeChannelAccount']>>>): { readonly wsUrl?: string }
+  statusOf(managed: { readonly account: NonNullable<Awaited<ReturnType<Context['enterpriseDirectory']['getEmployeeChannelAccount']>>> }): { readonly state: string }
   enqueueConversation(runtime: WecomBotRuntime, receipt: InboundReceiptRecord, operation: () => Promise<void>): Promise<void>
   processReceipt(runtime: WecomBotRuntime, receipt: InboundReceiptRecord): Promise<InboundReceiptRecord>
   deliver(runtime: WecomBotRuntime, receipt: InboundReceiptRecord, stream?: {
@@ -31,7 +34,7 @@ interface ChannelInternals {
 
 function internals(harness: WecomHarness): { readonly channel: ChannelInternals; readonly runtime: WecomBotRuntime } {
   const channel = harness.ctx.enterpriseWecomChannels as unknown as ChannelInternals
-  const runtime = channel.runtimes.get('employee-assistant')
+  const runtime = channel.runtimes.get(harness.principal.employeeId)?.runtime
   if (runtime === undefined) throw new Error('fixture channel runtime is unavailable')
   return { channel, runtime }
 }
@@ -125,7 +128,6 @@ describe('enterprise WeCom channel', () => {
   })
 
   it.each([
-    [{ bind: false }, '该企业微信账号尚未绑定企业员工助理，请联系管理员。'],
     [{ disabled: true }, '当前企业员工助理不可用，请联系管理员。'],
     [{ assign: false }, '当前企业员工助理不可用，请联系管理员。'],
   ])('fails closed when corporate routing is unavailable', async (options, reply) => {
@@ -134,6 +136,222 @@ describe('enterprise WeCom channel', () => {
     await waitFor(() => active?.server.sent.some(frame => streamOf(frame)?.finish === true) === true)
     const final = active.server.sent.find(frame => streamOf(frame)?.finish === true)
     expect(streamOf(final)).toMatchObject({ content: reply, finish: true })
+    expect(active.conversations.runCalls).toBe(0)
+  })
+
+  it('activates a pending personal bot only after the Web employee sends its short-lived code', async () => {
+    active = await setupDirect({ bind: false })
+    const pending = await active.ctx.enterpriseWecomChannels.regenerateVerificationCode(active.principal)
+    expect(pending.status).toMatchObject({ bindingState: 'pending', state: 'connected' })
+    expect(pending.verificationCode).toMatch(/^\d{8}$/u)
+
+    active.socket.send(callback('callback-wrong-code', 'message-wrong-code', { text: { content: 'hello' } }))
+    await waitFor(() => active?.server.sent.length === 1)
+    expect(streamOf(active.server.sent[0])).toMatchObject({
+      content: '请先在企业员工助理 Web 页面完成机器人验证。',
+      finish: true,
+    })
+    expect(active.conversations.runCalls).toBe(0)
+
+    active.socket.send(callback('callback-code', 'message-code', {
+      text: { content: `绑定 ${pending.verificationCode!}` },
+    }))
+    await waitFor(() => active?.server.sent.length === 2)
+    expect(streamOf(active.server.sent[1])).toMatchObject({
+      content: '企业微信机器人绑定成功，现在可以开始使用员工助理。',
+      finish: true,
+    })
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.toMatchObject({
+      status: { bindingState: 'active', state: 'connected' },
+    })
+  })
+
+  it('unbinds and registers the authenticated employee bot through the writable credential seam', async () => {
+    active = await setupDirect()
+    await active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.toEqual({})
+
+    const pending = await active.ctx.enterpriseWecomChannels.bind(active.principal, {
+      botId: 'bot-a',
+      secret: 'replacement-secret',
+    })
+    expect(pending).toMatchObject({
+      status: { employeeId: active.principal.employeeId, botId: 'bot-a', bindingState: 'pending', state: 'connected' },
+    })
+    expect(pending.verificationCode).toMatch(/^\d{8}$/u)
+    await waitFor(() => active?.server.auth.length === 2)
+    expect(active.server.auth[1]?.body).toMatchObject({ bot_id: 'bot-a', secret: 'replacement-secret' })
+
+    const reboundSocket = active.server.connections[1]
+    if (reboundSocket === undefined) throw new Error('replacement fixture WebSocket was not connected')
+    reboundSocket.send(callback('callback-rebind', 'message-rebind', {
+      text: { content: `绑定 ${pending.verificationCode!}` },
+    }))
+    await waitFor(() => active?.server.sent.some(frame => streamOf(frame)?.content === '企业微信机器人绑定成功，现在可以开始使用员工助理。') === true)
+  })
+
+  it('validates self-service input and rolls back a failed credential write', async () => {
+    active = await setupDirect()
+    await active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    await expect(active.ctx.enterpriseWecomChannels.bind(active.principal, { botId: '', secret: 'secret' }))
+      .rejects.toThrow(/botId must be trimmed/)
+    await expect(active.ctx.enterpriseWecomChannels.bind(active.principal, { botId: 'bot-a', secret: ' secret ' }))
+      .rejects.toThrow(/secret must be trimmed/)
+
+    const set = vi.spyOn(active.ctx.credentials, 'set').mockRejectedValueOnce(new Error('credential store unavailable'))
+    await expect(active.ctx.enterpriseWecomChannels.bind(active.principal, { botId: 'bot-a', secret: 'secret' }))
+      .rejects.toThrow('credential store unavailable')
+    expect(set).toHaveBeenCalledOnce()
+    await expect(active.ctx.enterpriseDirectory.getEmployeeChannelAccount(
+      enterpriseChannelId('wecom'),
+      active.principal.employeeId,
+    )).resolves.toBeUndefined()
+  })
+
+  it('rejects binding when the employee has no active channel profile assignment', async () => {
+    active = await setupDirect({ assign: false })
+    await active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    await expect(active.ctx.enterpriseWecomChannels.bind(active.principal, { botId: 'bot-a', secret: 'secret' }))
+      .rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('expires verification challenges and rejects invalid lifecycle actions', async () => {
+    active = await setupDirect({ bind: false })
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.not.toHaveProperty('verificationCode')
+    const pending = await active.ctx.enterpriseWecomChannels.regenerateVerificationCode(active.principal)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(pending.verificationExpiresAt!)
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.not.toHaveProperty('verificationCode')
+    now.mockRestore()
+
+    active.socket.send(callback('callback-activate-before-errors', 'message-activate-before-errors', {
+      text: { content: `绑定 ${(await active.ctx.enterpriseWecomChannels.regenerateVerificationCode(active.principal)).verificationCode!}` },
+    }))
+    await waitFor(() => active?.server.sent.length === 1)
+    await expect(active.ctx.enterpriseWecomChannels.regenerateVerificationCode(active.principal))
+      .rejects.toMatchObject({ code: 'invalid-state' })
+    await active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    await expect(active.ctx.enterpriseWecomChannels.regenerateVerificationCode(active.principal))
+      .rejects.toMatchObject({ code: 'not-found' })
+    await expect(active.ctx.enterpriseWecomChannels.retry(active.principal))
+      .rejects.toMatchObject({ code: 'not-found' })
+    await expect(active.ctx.enterpriseWecomChannels.unbind(active.principal)).resolves.toBeUndefined()
+  })
+
+  it('fails closed if durable account state loses its in-process runtime owner', async () => {
+    active = await setupDirect()
+    const channel = active.ctx.enterpriseWecomChannels as unknown as ChannelInternals
+    const managed = channel.runtimes.get(active.principal.employeeId)
+    if (managed === undefined) throw new Error('fixture managed runtime is unavailable')
+    channel.runtimes.delete(active.principal.employeeId)
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal))
+      .rejects.toMatchObject({ code: 'invalid-state' })
+    channel.runtimes.set(active.principal.employeeId, managed)
+  })
+
+  it('isolates unavailable credentials and retry failures to the employee bot status', async () => {
+    active = await setupDirect()
+    const account = await active.ctx.enterpriseDirectory.getEmployeeChannelAccount(
+      enterpriseChannelId('wecom'),
+      active.principal.employeeId,
+    )
+    if (account === undefined) throw new Error('fixture employee bot account is unavailable')
+    await active.ctx.credentials.unset(account.credentialRef)
+    await expect(active.ctx.enterpriseWecomChannels.retry(active.principal)).resolves.toMatchObject({
+      status: { state: 'failed', lastError: 'credential-unavailable' },
+    })
+
+    await active.ctx.credentials.set(account.credentialRef, 'fixture-secret')
+    const start = vi.spyOn(WecomBotRuntime.prototype, 'start').mockRejectedValueOnce(new Error('fixture retry failure'))
+    await expect(active.ctx.enterpriseWecomChannels.retry(active.principal)).resolves.toMatchObject({
+      status: { state: 'failed', lastError: 'Error' },
+    })
+    start.mockRejectedValueOnce('fixture non-error retry failure')
+    await expect(active.ctx.enterpriseWecomChannels.retry(active.principal)).resolves.toMatchObject({
+      status: { state: 'failed', lastError: 'connection-failed' },
+    })
+
+    await active.ctx.credentials.unset(account.credentialRef)
+    await active.ctx.enterpriseWecomChannels.retry(active.principal)
+    const disposed = active
+    active = undefined
+    await disposed.dispose()
+  })
+
+  it('serializes retry and unbind for one employee without leaving an orphan runtime', async () => {
+    active = await setupDirect()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(WecomBotRuntime.prototype, 'start').mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      await release.promise
+    })
+
+    const retry = active.ctx.enterpriseWecomChannels.retry(active.principal)
+    await entered.promise
+    const unbind = active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    const channel = active.ctx.enterpriseWecomChannels as unknown as ChannelInternals
+    expect(channel.accountOperations.has(active.principal.employeeId)).toBe(true)
+    release.resolve(undefined)
+    await retry
+    await unbind
+
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.toEqual({})
+    expect(active.ctx.enterpriseWecomChannels.listStatuses()).toEqual([])
+    expect(channel.runtimes.has(active.principal.employeeId)).toBe(false)
+  })
+
+  it('rejects new account operations after channel shutdown begins', async () => {
+    active = await setupDirect()
+    const channel = active.ctx.enterpriseWecomChannels as unknown as ChannelInternals
+    channel.shutdown.abort(new Error('fixture account shutdown'))
+    await expect(active.ctx.enterpriseWecomChannels.retry(active.principal))
+      .rejects.toMatchObject({ code: 'invalid-state' })
+  })
+
+  it('rejects a queued account operation when shutdown overtakes it', async () => {
+    active = await setupDirect()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(WecomBotRuntime.prototype, 'start').mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      await release.promise
+    })
+    const retry = active.ctx.enterpriseWecomChannels.retry(active.principal)
+    await entered.promise
+    const queued = active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    const channel = active.ctx.enterpriseWecomChannels as unknown as ChannelInternals
+    channel.shutdown.abort(new Error('fixture queued shutdown'))
+    release.resolve(undefined)
+    await retry
+    await expect(queued).rejects.toMatchObject({ code: 'invalid-state' })
+  })
+
+  it('continues the employee account queue after a preceding operation rejects', async () => {
+    active = await setupDirect()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(active.ctx.credentials, 'resolve').mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      await release.promise
+      throw new Error('fixture credential read failure')
+    })
+    const retry = active.ctx.enterpriseWecomChannels.retry(active.principal)
+    await entered.promise
+    const unbind = active.ctx.enterpriseWecomChannels.unbind(active.principal)
+    release.resolve(undefined)
+    await expect(retry).rejects.toThrow('fixture credential read failure')
+    await expect(unbind).resolves.toBeUndefined()
+    await expect(active.ctx.enterpriseWecomChannels.bindingView(active.principal)).resolves.toEqual({})
+  })
+
+  it('rejects an active bot message from a different provider-side userid', async () => {
+    active = await setupDirect()
+    active.socket.send(callback('callback-other-user', 'message-other-user', { from: { userid: 'user-b' } }))
+    await waitFor(() => active?.server.sent.length === 1)
+    expect(streamOf(active.server.sent[0])).toMatchObject({
+      content: '该企业微信账号尚未绑定企业员工助理，请联系管理员。',
+      finish: true,
+    })
     expect(active.conversations.runCalls).toBe(0)
   })
 
@@ -237,12 +455,21 @@ describe('enterprise WeCom channel', () => {
   it('reports credential-free bot status', async () => {
     active = await setupDirect()
     const statuses = active.ctx.enterpriseWecomChannels.listStatuses()
-    expect(statuses).toMatchObject([{ id: 'employee-assistant', state: 'connected' }])
+    expect(statuses).toMatchObject([{
+      employeeId: active.principal.employeeId,
+      botId: 'bot-a',
+      bindingState: 'active',
+      state: 'connected',
+    }])
     expect(typeof statuses[0]?.connectedAt).toBe('number')
-  })
-
-  it('refuses startup when a configured bot secret is absent', async () => {
-    await expect(setupDirect({ missingSecret: true })).rejects.toThrow('secret is not configured')
+    const account = await active.ctx.enterpriseDirectory.getEmployeeChannelAccount(
+      enterpriseChannelId('wecom'),
+      active.principal.employeeId,
+    )
+    if (account === undefined) throw new Error('fixture employee bot account is unavailable')
+    const defaultChannel = new EnterpriseWecomChannels(new Context(), validConfig()) as unknown as ChannelInternals
+    expect(defaultChannel.runtimeSpec(account)).not.toHaveProperty('wsUrl')
+    expect(defaultChannel.statusOf({ account })).toMatchObject({ state: 'stopped' })
   })
 
   it('logs unexpected inbound and recovery failures without unhandled rejection', async () => {
@@ -316,6 +543,37 @@ describe('enterprise WeCom channel', () => {
       replyText: 'terminal',
     })
     await expect(channel.processReceipt(runtime, failed)).resolves.toEqual(failed)
+  })
+
+  it('fails accepted receipts when the verified employee or bot account disappears', async () => {
+    active = await setupDirect()
+    const { channel, runtime } = internals(active)
+    const first = (await active.ctx.enterpriseDirectory.acceptInboundReceipt({
+      channelId: enterpriseChannelId('wecom'),
+      channelAccountId: enterpriseChannelAccountId('bot-a'),
+      inboundMessageId: enterpriseInboundMessageId('message-missing-principal'),
+      senderSubjectId: identitySubjectId('user-a'),
+      promptText: 'missing principal',
+    })).receipt
+    const resolve = vi.spyOn(active.ctx.enterpriseDirectory, 'resolvePrincipal').mockResolvedValueOnce(undefined)
+    await expect(channel.processReceipt(runtime, first)).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'unbound-employee',
+    })
+    resolve.mockRestore()
+
+    const second = (await active.ctx.enterpriseDirectory.acceptInboundReceipt({
+      channelId: enterpriseChannelId('wecom'),
+      channelAccountId: enterpriseChannelAccountId('bot-a'),
+      inboundMessageId: enterpriseInboundMessageId('message-missing-account'),
+      senderSubjectId: identitySubjectId('user-a'),
+      promptText: 'missing account',
+    })).receipt
+    vi.spyOn(active.ctx.enterpriseDirectory, 'getChannelAccount').mockResolvedValueOnce(undefined)
+    await expect(channel.processReceipt(runtime, second)).resolves.toMatchObject({
+      state: 'failed',
+      failureCode: 'assistant-unavailable',
+    })
   })
 
   it.each(['mismatch', 'missing-route'] as const)('fails a corrupt processing receipt without Agent admission', async (kind) => {
@@ -395,26 +653,15 @@ describe('enterprise WeCom channel', () => {
 })
 
 const validConfig = (override: Partial<Config> = {}): Config => ({
-  bots: [{
-    id: 'employee-assistant',
-    botId: 'bot-a',
-    secretRef: 'WECOM_BOT_SECRET',
-    assistantProfileId: '00000000-0000-4000-8000-000000000001',
-  }],
+  assistantProfileId: '00000000-0000-4000-8000-000000000001',
   ...override,
 })
 
 describe('enterprise WeCom channel configuration', () => {
   it.each([
-    [validConfig({ bots: [] }), 'requires at least one bot'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, id: 'Invalid' }] }), 'must match'],
-    [validConfig({ bots: [validConfig().bots[0]!, validConfig().bots[0]!] }), 'duplicate WeCom bot id'],
-    [validConfig({ bots: [validConfig().bots[0]!, { ...validConfig().bots[0]!, id: 'second' }] }), 'duplicate WeCom remote botId'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, botId: ' bot-a' }] }), 'must be trimmed'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, botId: 'x'.repeat(513) }] }), 'at most 512'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, wsUrl: 'not a url' }] }), 'single-line absolute URL'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, wsUrl: 'ws://host\npath' }] }), 'single-line absolute URL'],
-    [validConfig({ bots: [{ ...validConfig().bots[0]!, wsUrl: 'https://example.test' }] }), 'must use ws or wss'],
+    [validConfig({ wsUrl: 'not a url' }), 'single-line absolute URL'],
+    [validConfig({ wsUrl: 'ws://host\npath' }), 'single-line absolute URL'],
+    [validConfig({ wsUrl: 'https://example.test' }), 'must use ws or wss'],
     [validConfig({ maxReconnectAttempts: -1 }), 'non-negative safe integer'],
     [validConfig({ maxReplyBytes: 20_481 }), 'must not exceed 20480'],
     [validConfig({ connectTimeoutMs: 0 }), 'connectTimeoutMs must be a positive safe integer'],
@@ -426,7 +673,8 @@ describe('enterprise WeCom channel configuration', () => {
   it('accepts explicit SDK timing and secure WebSocket values', () => {
     expect(() => new EnterpriseWecomChannels(new Context(), validConfig({
       identityProviderId: 'wecom-corp',
-      bots: [{ ...validConfig().bots[0]!, wsUrl: 'wss://example.test/socket' }],
+      wsUrl: 'wss://example.test/socket',
+      bindingCodeTtlMs: 1,
       connectTimeoutMs: 1,
       replyTimeoutMs: 1,
       reconnectIntervalMs: 1,

@@ -16,6 +16,7 @@
   "files": ["lib/index.js", "lib/invariant.js", "lib/types/**/*.d.ts"],
   "license": "MIT",
   "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:^",
     "@deepseek-ai/dsh-enterprise-directory": "workspace:^",
     "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
@@ -25,6 +26,7 @@
   },
   "dependencies": { "@deepseek-ai/schemastery": "workspace:^" },
   "devDependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:^",
     "@deepseek-ai/dsh-enterprise-directory": "workspace:^",
     "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",

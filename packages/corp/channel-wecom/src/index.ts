@@ -1,12 +1,13 @@
 /** Enterprise WeCom private-chat channel over the official AI Bot WebSocket SDK. @module @deepseek-ai/dsh-channel-wecom */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { EnterpriseConversation, EnterpriseTurnResult } from '@deepseek-ai/dsh-enterprise-conversation'
 import {
   EnterpriseDirectoryError,
+  type EmployeeChannelAccountRecord,
   type InboundReceiptKey,
   type InboundReceiptRecord,
 } from '@deepseek-ai/dsh-enterprise-directory'
@@ -19,6 +20,7 @@ import {
   enterpriseInboundMessageId,
   identityProviderId,
   identitySubjectId,
+  type EnterprisePrincipal,
 } from '@deepseek-ai/dsh-enterprise-identity'
 import { MessageId } from '@deepseek-ai/dsh-llm'
 import type { TextMessage } from '@wecom/aibot-node-sdk'
@@ -28,17 +30,30 @@ import {
   type WecomMessageFrame,
   type WecomRuntimeOptions,
 } from './runtime.ts'
-import type { WecomBotConfig, WecomBotStatus } from './types.ts'
+import type {
+  BindEmployeeWecomBotInput,
+  EmployeeWecomBindingView,
+  WecomBotStatus,
+} from './types.ts'
 
-export type { WecomBotConfig, WecomBotStatus, WecomConnectionState } from './types.ts'
+export type {
+  BindEmployeeWecomBotInput,
+  EmployeeWecomBindingView,
+  WecomBotStatus,
+  WecomConnectionState,
+} from './types.ts'
 export { WecomBotRuntime } from './runtime.ts'
 
 /** Enterprise WeCom channel plugin configuration. */
 export interface Config {
-  /** One or more bot connections; ids and remote bot ids must be unique. */
-  readonly bots: readonly WecomBotConfig[]
+  /** Administrator-owned assistant profile shared by Web and personal WeCom bots. */
+  readonly assistantProfileId: string
   /** Identity-provider id owning encoded `(botId, userid)` subjects. */
   readonly identityProviderId?: string
+  /** Optional private-deployment WebSocket URL for every employee bot. */
+  readonly wsUrl?: string
+  /** Lifetime of an employee's provider-side verification code. */
+  readonly bindingCodeTtlMs?: number
   /** Deadline for one bot to authenticate during startup. */
   readonly connectTimeoutMs?: number
   /** Deadline for one accepted employee turn before cancellation. */
@@ -60,7 +75,6 @@ export interface Config {
 }
 
 const CHANNEL_ID = enterpriseChannelId('wecom')
-const BOT_LOCAL_ID = /^[a-z][a-z0-9-]{0,63}$/u
 const MAX_EXTERNAL_ID_LENGTH = 512
 const MAX_PROTOCOL_REPLY_BYTES = 20_480
 const DEFAULT_CONNECT_TIMEOUT_MS = 20_000
@@ -72,6 +86,7 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_REPLY_BYTES = 18_000
 const DEFAULT_MAX_INBOUND_TEXT_BYTES = 20_480
+const DEFAULT_BINDING_CODE_TTL_MS = 600_000
 
 const THINKING_REPLY = '正在思考中…'
 const GROUP_UNSUPPORTED_REPLY = '企业员工助理暂不支持群聊，请在企业微信中与机器人私聊。'
@@ -79,20 +94,18 @@ const MESSAGE_UNSUPPORTED_REPLY = '企业员工助理当前仅支持私聊文本
 const EMPTY_MESSAGE_REPLY = '请输入非空文本消息。'
 const MESSAGE_TOO_LARGE_REPLY = '消息内容过长，请缩短后重试。'
 const EMPLOYEE_UNBOUND_REPLY = '该企业微信账号尚未绑定企业员工助理，请联系管理员。'
+const BINDING_PENDING_REPLY = '请先在企业员工助理 Web 页面完成机器人验证。'
+const BINDING_VERIFIED_REPLY = '企业微信机器人绑定成功，现在可以开始使用员工助理。'
 const ASSISTANT_UNAVAILABLE_REPLY = '当前企业员工助理不可用，请联系管理员。'
 const TURN_FAILED_REPLY = '消息处理失败，请稍后重试。'
 const EMPTY_REPLY = '助理没有生成可发送的文本回复，请重试。'
 
 /** Schemastery validator for {@link Config}. */
 export const Config = z.object({
-  bots: z.array(z.object({
-    id: z.string().required(),
-    botId: z.string().required(),
-    secretRef: z.string().required(),
-    assistantProfileId: z.string().required(),
-    wsUrl: z.string(),
-  })).default([]),
+  assistantProfileId: z.string().required(),
   identityProviderId: z.string().default('wecom'),
+  wsUrl: z.string(),
+  bindingCodeTtlMs: z.number().step(1).min(1).default(DEFAULT_BINDING_CODE_TTL_MS),
   connectTimeoutMs: z.number().step(1).min(1).default(DEFAULT_CONNECT_TIMEOUT_MS),
   replyTimeoutMs: z.number().step(1).min(1).default(DEFAULT_REPLY_TIMEOUT_MS),
   reconnectIntervalMs: z.number().step(1).min(1).default(DEFAULT_RECONNECT_INTERVAL_MS),
@@ -105,12 +118,11 @@ export const Config = z.object({
 })
 
 interface ResolvedConfig {
-  readonly bots: readonly (WecomBotSpec & {
-    readonly secretRefValue: CredentialRef
-    readonly profileId: ReturnType<typeof assistantProfileId>
-  })[]
+  readonly profileId: ReturnType<typeof assistantProfileId>
+  readonly wsUrl?: string
   readonly identityProviderId: ReturnType<typeof identityProviderId>
   readonly runtime: WecomRuntimeOptions
+  readonly bindingCodeTtlMs: number
   readonly replyTimeoutMs: number
   readonly maxReplyBytes: number
   readonly maxInboundTextBytes: number
@@ -143,27 +155,7 @@ function positiveSafeInteger(value: number | undefined, fallback: number, field:
 }
 
 function resolveConfig(config: Config): ResolvedConfig {
-  if (config.bots.length === 0) throw new TypeError('WeCom configuration requires at least one bot')
-  const localIds = new Set<string>()
-  const remoteIds = new Set<string>()
-  const bots = config.bots.map((bot: WecomBotConfig) => {
-    if (!BOT_LOCAL_ID.test(bot.id)) throw new TypeError(`WeCom bot id "${bot.id}" must match ${String(BOT_LOCAL_ID)}`)
-    if (localIds.has(bot.id)) throw new TypeError(`duplicate WeCom bot id "${bot.id}"`)
-    localIds.add(bot.id)
-    const remoteBotId = requiredExternalId(bot.botId, 'botId')
-    if (remoteIds.has(remoteBotId)) throw new TypeError('duplicate WeCom remote botId')
-    remoteIds.add(remoteBotId)
-    const wsUrl = websocketURL(bot.wsUrl)
-    return Object.freeze({
-      id: bot.id,
-      botId: remoteBotId,
-      secretRef: bot.secretRef,
-      secretRefValue: credentialRef(bot.secretRef),
-      assistantProfileId: bot.assistantProfileId,
-      profileId: assistantProfileId(bot.assistantProfileId),
-      ...(wsUrl === undefined ? {} : { wsUrl }),
-    })
-  })
+  const wsUrl = websocketURL(config.wsUrl)
   const maxReconnectAttempts = config.maxReconnectAttempts ?? DEFAULT_MAX_RECONNECT_ATTEMPTS
   if (!Number.isSafeInteger(maxReconnectAttempts) || maxReconnectAttempts < 0) {
     throw new TypeError('WeCom maxReconnectAttempts must be a non-negative safe integer')
@@ -173,7 +165,8 @@ function resolveConfig(config: Config): ResolvedConfig {
     throw new TypeError(`WeCom maxReplyBytes must not exceed ${MAX_PROTOCOL_REPLY_BYTES}`)
   }
   return Object.freeze({
-    bots: Object.freeze(bots),
+    profileId: assistantProfileId(config.assistantProfileId),
+    ...(wsUrl === undefined ? {} : { wsUrl }),
     identityProviderId: identityProviderId(config.identityProviderId ?? 'wecom'),
     runtime: Object.freeze({
       connectTimeoutMs: positiveSafeInteger(config.connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS, 'connectTimeoutMs'),
@@ -183,6 +176,7 @@ function resolveConfig(config: Config): ResolvedConfig {
       heartbeatIntervalMs: positiveSafeInteger(config.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS, 'heartbeatIntervalMs'),
       requestTimeoutMs: positiveSafeInteger(config.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, 'requestTimeoutMs'),
     }),
+    bindingCodeTtlMs: positiveSafeInteger(config.bindingCodeTtlMs, DEFAULT_BINDING_CODE_TTL_MS, 'bindingCodeTtlMs'),
     replyTimeoutMs: positiveSafeInteger(config.replyTimeoutMs, DEFAULT_REPLY_TIMEOUT_MS, 'replyTimeoutMs'),
     maxReplyBytes,
     maxInboundTextBytes: positiveSafeInteger(config.maxInboundTextBytes, DEFAULT_MAX_INBOUND_TEXT_BYTES, 'maxInboundTextBytes'),
@@ -235,14 +229,32 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Multi-bot WeCom private-chat runtime over durable corporate routing. */
+interface ManagedBotRuntime {
+  account: EmployeeChannelAccountRecord
+  runtime?: WecomBotRuntime
+  startError?: string
+}
+
+interface VerificationChallenge {
+  readonly code: string
+  readonly expiresAt: number
+}
+
+function botSecretRef(employee: string, botId: string): CredentialRef {
+  const digest = createHash('sha256').update(employee).update('\0').update(botId).digest('hex').slice(0, 24).toUpperCase()
+  return credentialRef(`DSH_WECOM_BOT_SECRET_${digest}`)
+}
+
+/** Employee-owned WeCom private-chat runtime over durable corporate routing. */
 export class EnterpriseWecomChannels extends Service {
   static inject = ['credentials', 'enterpriseDirectory', 'enterpriseConversations']
   static Config = Config
 
   private readonly spec: ResolvedConfig
   private readonly shutdown = new AbortController()
-  private readonly runtimes = new Map<string, WecomBotRuntime>()
+  private readonly runtimes = new Map<string, ManagedBotRuntime>()
+  private readonly challenges = new Map<string, VerificationChallenge>()
+  private readonly accountOperations = new Map<string, Promise<void>>()
   private readonly receiptTasks = new Map<string, Promise<void>>()
   private readonly conversationQueues = new Map<string, Promise<void>>()
 
@@ -254,38 +266,242 @@ export class EnterpriseWecomChannels extends Service {
   async* [Service.init](): AsyncGenerator<() => Promise<void>, void, void> {
     yield async () => {
       this.shutdown.abort(new Error('enterprise WeCom channel is stopping'))
-      await Promise.all([...this.runtimes.values()].map(runtime => runtime.stop()))
+      await Promise.allSettled([...this.accountOperations.values()])
+      await Promise.all([...this.runtimes.values()].flatMap(managed => managed.runtime === undefined
+        ? []
+        : [managed.runtime.stop()]))
       await Promise.allSettled([...this.receiptTasks.values(), ...this.conversationQueues.values()])
       this.runtimes.clear()
+      this.challenges.clear()
+      this.accountOperations.clear()
     }
-    for (const bot of this.spec.bots) {
-      const resolved = await this.ctx.credentials.resolve(bot.secretRefValue)
-      if (resolved === undefined) throw new Error(`WeCom bot "${bot.id}" secret is not configured at ${bot.secretRef}`)
-      const runtime = new WecomBotRuntime(bot, this.spec.runtime, {
-        onMessage: (frame) => {
-          void this.acceptFrame(runtime, frame).catch((error: unknown) => {
-            this.ctx.logger.warn('WeCom bot "%s" failed to process an inbound frame', bot.id)
-            this.ctx.logger.warn(error)
-          })
-        },
-        onAuthenticated: () => {
-          void this.recoverBot(runtime).catch((error: unknown) => {
-            this.ctx.logger.warn('WeCom bot "%s" failed to recover pending receipts', bot.id)
-            this.ctx.logger.warn(error)
-          })
-        },
-      })
-      this.runtimes.set(bot.id, runtime)
+    const accounts = await this.ctx.enterpriseDirectory.listEmployeeChannelAccounts(CHANNEL_ID)
+    const starts = accounts.map((account) => {
+      const managed: ManagedBotRuntime = { account }
+      this.runtimes.set(account.employeeId, managed)
+      return this.startManaged(managed)
+    })
+    await Promise.all(starts)
+  }
+
+  private accountOperation<T>(employee: string, operation: () => Promise<T>): Promise<T> {
+    if (this.shutdown.signal.aborted) {
+      return Promise.reject(new EnterpriseDirectoryError('invalid-state', 'enterprise WeCom channel is stopping'))
+    }
+    const previous = this.accountOperations.get(employee) ?? Promise.resolve()
+    const result = previous.then(async () => {
+      if (this.shutdown.signal.aborted) {
+        throw new EnterpriseDirectoryError('invalid-state', 'enterprise WeCom channel is stopping')
+      }
+      return operation()
+    })
+    const settled = result.then(() => undefined, () => undefined).finally(() => {
+      if (this.accountOperations.get(employee) === settled) this.accountOperations.delete(employee)
+    })
+    this.accountOperations.set(employee, settled)
+    return result
+  }
+
+  private runtimeSpec(account: EmployeeChannelAccountRecord): WecomBotSpec {
+    return Object.freeze({
+      id: account.employeeId,
+      botId: account.channelAccountId,
+      secretRef: account.credentialRef,
+      assistantProfileId: this.spec.profileId,
+      ...(this.spec.wsUrl === undefined ? {} : { wsUrl: this.spec.wsUrl }),
+    })
+  }
+
+  private async startManaged(managed: ManagedBotRuntime): Promise<void> {
+    await managed.runtime?.stop()
+    delete managed.runtime
+    delete managed.startError
+    const resolved = await this.ctx.credentials.resolve(managed.account.credentialRef)
+    if (resolved === undefined) {
+      managed.startError = 'credential-unavailable'
+      return
+    }
+    const bot = this.runtimeSpec(managed.account)
+    const runtime = new WecomBotRuntime(bot, this.spec.runtime, {
+      onMessage: (frame) => {
+        void this.acceptFrame(runtime, frame).catch((error: unknown) => {
+          this.ctx.logger.warn('employee WeCom bot "%s" failed to process an inbound frame', bot.id)
+          this.ctx.logger.warn(error)
+        })
+      },
+      onAuthenticated: () => {
+        void this.recoverBot(runtime).catch((error: unknown) => {
+          this.ctx.logger.warn('employee WeCom bot "%s" failed to recover pending receipts', bot.id)
+          this.ctx.logger.warn(error)
+        })
+      },
+    })
+    managed.runtime = runtime
+    try {
       await runtime.start(resolved.value, this.shutdown.signal)
+    } catch (error: unknown) {
+      /* v8 ignore next -- only teardown can abort this shared lifecycle while start is pending. */
+      if (this.shutdown.signal.aborted) throw error
+      managed.startError = error instanceof Error ? error.name : 'connection-failed'
     }
   }
 
   /**
-   * Return credential-free status for every configured bot.
-   * @returns immutable status snapshots in configuration order.
+   * Return credential-free status for every employee-owned bot.
+   * @returns immutable status snapshots in durable account order.
    */
   listStatuses(): readonly WecomBotStatus[] {
-    return Object.freeze([...this.runtimes.values()].map(runtime => runtime.status))
+    return Object.freeze([...this.runtimes.values()].map(managed => this.statusOf(managed)))
+  }
+
+  private statusOf(managed: ManagedBotRuntime): WecomBotStatus {
+    const runtime = managed.runtime?.status
+    const lastError = managed.startError ?? runtime?.lastError
+    return Object.freeze({
+      employeeId: managed.account.employeeId,
+      botId: managed.account.channelAccountId,
+      bindingState: managed.account.state,
+      state: managed.startError === undefined
+        ? (runtime?.state ?? 'stopped')
+        : 'failed',
+      ...(runtime?.connectedAt === undefined ? {} : { connectedAt: runtime.connectedAt }),
+      ...(lastError === undefined ? {} : { lastError }),
+    })
+  }
+
+  private challengeFor(employee: string): VerificationChallenge | undefined {
+    const challenge = this.challenges.get(employee)
+    if (challenge === undefined) return undefined
+    if (Date.now() < challenge.expiresAt) return challenge
+    this.challenges.delete(employee)
+    return undefined
+  }
+
+  private issueChallenge(employee: string): VerificationChallenge {
+    const challenge = Object.freeze({
+      code: randomInt(0, 100_000_000).toString().padStart(8, '0'),
+      expiresAt: Date.now() + this.spec.bindingCodeTtlMs,
+    })
+    this.challenges.set(employee, challenge)
+    return challenge
+  }
+
+  /**
+   * Read the authenticated employee's bot and current verification challenge.
+   * @param principal - active employee resolved from a trusted Web session.
+   * @returns employee-only binding state without credential values.
+   */
+  async bindingView(principal: EnterprisePrincipal): Promise<EmployeeWecomBindingView> {
+    const account = await this.ctx.enterpriseDirectory.getEmployeeChannelAccount(CHANNEL_ID, principal.employeeId)
+    if (account === undefined) return Object.freeze({})
+    const managed = this.runtimes.get(principal.employeeId)
+    if (managed === undefined) throw new EnterpriseDirectoryError('invalid-state', 'configured employee WeCom bot has no runtime owner')
+    const challenge = account.state === 'pending' ? this.challengeFor(principal.employeeId) : undefined
+    return Object.freeze({
+      status: this.statusOf(managed),
+      ...(challenge === undefined ? {} : { verificationCode: challenge.code, verificationExpiresAt: challenge.expiresAt }),
+    })
+  }
+
+  /**
+   * Register one personal bot for the authenticated employee and start its connection.
+   * @param principal - active employee resolved from a trusted Web session.
+   * @param input - provider bot id and operation-local secret.
+   * @returns pending binding with a short-lived provider-side verification code.
+   */
+  bind(
+    principal: EnterprisePrincipal,
+    input: BindEmployeeWecomBotInput,
+  ): Promise<EmployeeWecomBindingView> {
+    return this.accountOperation(principal.employeeId, () => this.bindEmployeeBot(principal, input))
+  }
+
+  private async bindEmployeeBot(
+    principal: EnterprisePrincipal,
+    input: BindEmployeeWecomBotInput,
+  ): Promise<EmployeeWecomBindingView> {
+    const botId = enterpriseChannelAccountId(requiredExternalId(input.botId, 'botId'))
+    if (input.secret.length === 0 || input.secret.trim() !== input.secret) {
+      throw new TypeError('WeCom bot secret must be trimmed and non-empty')
+    }
+    const assistant = await this.ctx.enterpriseDirectory.findEmployeeAssistant(principal.employeeId, this.spec.profileId)
+    if (assistant === undefined || assistant.status !== 'active') {
+      throw new EnterpriseDirectoryError('not-found', 'employee has no active assignment for the WeCom assistant profile')
+    }
+    const ref = botSecretRef(principal.employeeId, botId)
+    const account = await this.ctx.enterpriseDirectory.createEmployeeChannelAccount({
+      employeeId: principal.employeeId,
+      channelId: CHANNEL_ID,
+      channelAccountId: botId,
+      credentialRef: ref,
+    })
+    try {
+      await this.ctx.credentials.set(ref, input.secret)
+    } catch (error: unknown) {
+      await this.ctx.enterpriseDirectory.removeEmployeeChannelAccount(CHANNEL_ID, principal.employeeId)
+      throw error
+    }
+    const managed: ManagedBotRuntime = { account }
+    this.runtimes.set(principal.employeeId, managed)
+    this.issueChallenge(principal.employeeId)
+    await this.startManaged(managed)
+    return this.bindingView(principal)
+  }
+
+  /**
+   * Mint a replacement verification code for the employee's pending bot.
+   * @param principal - active employee resolved from a trusted Web session.
+   * @returns refreshed employee-only binding state.
+   */
+  regenerateVerificationCode(
+    principal: EnterprisePrincipal,
+  ): Promise<EmployeeWecomBindingView> {
+    return this.accountOperation(principal.employeeId, () => this.regenerateEmployeeCode(principal))
+  }
+
+  private async regenerateEmployeeCode(principal: EnterprisePrincipal): Promise<EmployeeWecomBindingView> {
+    const account = await this.ctx.enterpriseDirectory.getEmployeeChannelAccount(CHANNEL_ID, principal.employeeId)
+    if (account === undefined) throw new EnterpriseDirectoryError('not-found', 'employee WeCom bot is not configured')
+    if (account.state !== 'pending') throw new EnterpriseDirectoryError('invalid-state', 'employee WeCom bot is already verified')
+    this.issueChallenge(principal.employeeId)
+    return this.bindingView(principal)
+  }
+
+  /**
+   * Retry the authenticated employee's current bot connection.
+   * @param principal - active employee resolved from a trusted Web session.
+   * @returns current credential-free status after the attempt.
+   */
+  retry(
+    principal: EnterprisePrincipal,
+  ): Promise<EmployeeWecomBindingView> {
+    return this.accountOperation(principal.employeeId, () => this.retryEmployeeBot(principal))
+  }
+
+  private async retryEmployeeBot(principal: EnterprisePrincipal): Promise<EmployeeWecomBindingView> {
+    const managed = this.runtimes.get(principal.employeeId)
+    if (managed === undefined) throw new EnterpriseDirectoryError('not-found', 'employee WeCom bot is not configured')
+    await this.startManaged(managed)
+    return this.bindingView(principal)
+  }
+
+  /**
+   * Stop and remove the authenticated employee's bot and stored secret.
+   * @param principal - active employee resolved from a trusted Web session.
+   */
+  unbind(
+    principal: EnterprisePrincipal,
+  ): Promise<void> {
+    return this.accountOperation(principal.employeeId, () => this.unbindEmployeeBot(principal))
+  }
+
+  private async unbindEmployeeBot(principal: EnterprisePrincipal): Promise<void> {
+    const managed = this.runtimes.get(principal.employeeId)
+    await managed?.runtime?.stop()
+    const removed = await this.ctx.enterpriseDirectory.removeEmployeeChannelAccount(CHANNEL_ID, principal.employeeId)
+    this.runtimes.delete(principal.employeeId)
+    this.challenges.delete(principal.employeeId)
+    if (removed !== undefined) await this.ctx.credentials.unset(removed.credentialRef)
   }
 
   private async acceptFrame(runtime: WecomBotRuntime, frame: WecomMessageFrame): Promise<void> {
@@ -306,6 +522,31 @@ export class EnterpriseWecomChannels extends Service {
     }
     if (Buffer.byteLength(text) > this.spec.maxInboundTextBytes) {
       await this.immediateReply(runtime, frame, MESSAGE_TOO_LARGE_REPLY)
+      return
+    }
+    const managed = this.runtimes.get(runtime.spec.id)
+    /* v8 ignore next -- callbacks can race only with runtime replacement or disposal. */
+    if (managed === undefined || managed.runtime !== runtime) return
+    const subject = wecomIdentitySubject(this.spec.identityProviderId, runtime.spec.botId, body.from.userid)
+    if (managed.account.state === 'pending') {
+      const challenge = this.challengeFor(managed.account.employeeId)
+      if (challenge === undefined || text.trim() !== `绑定 ${challenge.code}`) {
+        await this.immediateReply(runtime, frame, BINDING_PENDING_REPLY)
+        return
+      }
+      managed.account = await this.ctx.enterpriseDirectory.activateEmployeeChannelAccount({
+        employeeId: managed.account.employeeId,
+        channelId: CHANNEL_ID,
+        channelAccountId: managed.account.channelAccountId,
+        subject,
+      })
+      this.challenges.delete(managed.account.employeeId)
+      await this.immediateReply(runtime, frame, BINDING_VERIFIED_REPLY)
+      return
+    }
+    if (managed.account.subject?.providerId !== subject.providerId
+      || managed.account.subject.subjectId !== subject.subjectId) {
+      await this.immediateReply(runtime, frame, EMPLOYEE_UNBOUND_REPLY)
       return
     }
     const sender = identitySubjectId(body.from.userid)
@@ -369,6 +610,14 @@ export class EnterpriseWecomChannels extends Service {
           failureCode: 'unbound-employee',
           replyText: EMPLOYEE_UNBOUND_REPLY,
         })
+      }
+      const account = await this.ctx.enterpriseDirectory.getChannelAccount(
+        CHANNEL_ID,
+        enterpriseChannelAccountId(runtime.spec.botId),
+      )
+      if (account === undefined || account.state !== 'active' || account.employeeId !== principal.employeeId
+        || account.subject?.providerId !== subject.providerId || account.subject.subjectId !== subject.subjectId) {
+        throw new EnterpriseDirectoryError('ownership-mismatch', 'WeCom sender disagrees with the employee-owned bot binding')
       }
       if (receipt.state === 'accepted') {
         const conversation = await this.resolveConversation(runtime, receipt, principal)

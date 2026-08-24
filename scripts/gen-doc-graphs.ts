@@ -117,6 +117,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
   },
   {
+    key: 'enterpriseModelPolicies',
+    pkg: 'enterprise-model-policy',
+    title: 'Administrator-owned corporate model policies',
+    mode: 'core',
+    note: 'Resolves the model-policy id recorded in Session ownership to the provider and model selection used by corporate Agent creation and cold resume.',
+  },
+  {
     key: 'enterpriseConversations',
     pkg: 'enterprise-conversation',
     title: 'Authorized employee conversation service',
@@ -128,6 +135,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'enterprise-web-auth',
     title: 'Authenticated corporate Web session service',
     mode: 'core',
+    consumers: ['enterprise-wecom-web'],
     note: 'Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run.',
   },
   {
@@ -135,7 +143,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'channel-wecom',
     title: 'WeCom private-chat channel runtime',
     mode: 'core',
-    note: 'Runs official AI Bot WebSocket clients, admits durable receipts, resolves bound employees, and delegates exact FIFO turns to the corporate conversation service.',
+    consumers: ['enterprise-wecom-web'],
+    note: 'Runs official AI Bot WebSocket clients for employee-owned accounts, verifies pending bindings, admits durable receipts, and delegates exact FIFO turns to the corporate conversation service.',
+  },
+  {
+    key: 'enterpriseWecomWeb',
+    pkg: 'enterprise-wecom-web',
+    title: 'Authenticated employee WeCom binding page',
+    mode: 'core',
+    note: 'Lets the current UMS-authenticated employee register, verify, retry, and remove their one personal WeCom bot without exposing its secret.',
   },
   {
     key: 'attachments',

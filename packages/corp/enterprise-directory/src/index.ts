@@ -5,6 +5,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {
@@ -41,6 +42,9 @@ export type {
 
 /** Lifecycle state shared by employees, profiles, and assignments. */
 export type EnterpriseRecordStatus = 'active' | 'disabled'
+
+/** Verification state for one employee-owned external channel account. */
+export type EmployeeChannelAccountState = 'pending' | 'active'
 
 /** One internal employee account. Display metadata never grants authority. */
 export interface EmployeeRecord {
@@ -93,6 +97,26 @@ export interface EmployeeAssistantRecord {
   /** Creation time in Unix epoch milliseconds. */
   readonly createdAt: number
   /** Last administrative update time in Unix epoch milliseconds. */
+  readonly updatedAt: number
+}
+
+/** One employee-owned external channel account with a credential reference. */
+export interface EmployeeChannelAccountRecord {
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Employee allowed to configure and use the account. */
+  readonly employeeId: EmployeeId
+  /** Provider account identity, such as a WeCom bot id. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider secret reference; the directory never resolves its value. */
+  readonly credentialRef: CredentialRef
+  /** Whether the account still requires proof from its provider-side user. */
+  readonly state: EmployeeChannelAccountState
+  /** Verified external user identity when the account is active. */
+  readonly subject?: EnterpriseIdentitySubject
+  /** Creation time in Unix epoch milliseconds. */
+  readonly createdAt: number
+  /** Last durable update time in Unix epoch milliseconds. */
   readonly updatedAt: number
 }
 
@@ -162,6 +186,30 @@ export interface AssignEmployeeAssistantInput {
   readonly profileId: AssistantProfileId
   /** Active immutable employee-extension revision, when one exists. */
   readonly extensionRevisionId?: EmployeeExtensionRevisionId
+}
+
+/** Input for registering one pending employee-owned channel account. */
+export interface CreateEmployeeChannelAccountInput {
+  /** Authenticated employee who owns the account. */
+  readonly employeeId: EmployeeId
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Provider account identity. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Credential reference written by the channel Consumer. */
+  readonly credentialRef: CredentialRef
+}
+
+/** Input for activating a pending account with provider-side identity proof. */
+export interface ActivateEmployeeChannelAccountInput {
+  /** Authenticated employee who owns the pending account. */
+  readonly employeeId: EmployeeId
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Exact account being verified. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider-authenticated user identity proved through the channel. */
+  readonly subject: EnterpriseIdentitySubject
 }
 
 /** Input for reserving ownership before unpublished Agent creation. */
@@ -442,6 +490,60 @@ export abstract class EnterpriseDirectory extends Service {
    * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
    */
   abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+  /**
+   * Register one pending channel account for an authenticated employee. Each
+   * employee may own at most one account per channel, and an external account
+   * may belong to only one employee.
+   * @param input - employee, channel, account, and secret reference.
+   * @returns the pending durable account.
+   */
+  abstract createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+  /**
+   * Bind provider-side user proof and activate the exact pending account in one transaction.
+   * @param input - pending account owner and provider-authenticated subject.
+   * @returns the active durable account.
+   */
+  abstract activateEmployeeChannelAccount(input: ActivateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+  /**
+   * Read one employee's account for a channel.
+   * @param channel - owning channel adapter.
+   * @param employee - authenticated employee owner.
+   * @returns the account, or `undefined` when the employee has not configured one.
+   */
+  abstract getEmployeeChannelAccount(channel: EnterpriseChannelId, employee: EmployeeId): Promise<EmployeeChannelAccountRecord | undefined>
+
+  /**
+   * Read one provider account for channel-side routing.
+   * @param channel - owning channel adapter.
+   * @param account - provider account identity.
+   * @returns the account, or `undefined` when it is not configured.
+   */
+  abstract getChannelAccount(
+    channel: EnterpriseChannelId,
+    account: EnterpriseChannelAccountId,
+  ): Promise<EmployeeChannelAccountRecord | undefined>
+
+  /**
+   * List all configured accounts for one channel during runtime recovery.
+   * @param channel - owning channel adapter.
+   * @returns accounts ordered by creation time and employee id.
+   */
+  abstract listEmployeeChannelAccounts(channel: EnterpriseChannelId): Promise<EmployeeChannelAccountRecord[]>
+
+  /**
+   * Remove one employee-owned account. A previously activated account keeps
+   * its historical owner so old conversations cannot be exposed by transfer.
+   * @param channel - owning channel adapter.
+   * @param employee - authenticated employee owner.
+   * @returns the removed account, or `undefined` when absent.
+   */
+  abstract removeEmployeeChannelAccount(
+    channel: EnterpriseChannelId,
+    employee: EmployeeId,
+  ): Promise<EmployeeChannelAccountRecord | undefined>
 
   /**
    * Prepare authoritative Session ownership before Agent creation.

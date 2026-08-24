@@ -4,11 +4,19 @@ import { pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import CredentialProvider, { type CredentialInfo, type CredentialRef, type ResolvedCredential } from '@deepseek-ai/dsh-credentials'
+import CredentialProvider, { credentialRef, type CredentialInfo, type CredentialRef, type ResolvedCredential } from '@deepseek-ai/dsh-credentials'
 import type { EnterpriseConversation, EnterpriseTurnResult, ResolveEnterpriseChannelConversationInput, RunEnterpriseTurnInput } from '@deepseek-ai/dsh-enterprise-conversation'
 import { EnterpriseDirectoryError } from '@deepseek-ai/dsh-enterprise-directory'
 import SqliteEnterpriseDirectory from '@deepseek-ai/dsh-enterprise-directory-sqlite'
-import { modelPolicyId, type AssistantProfileId, type EnterprisePrincipal } from '@deepseek-ai/dsh-enterprise-identity'
+import {
+  employeeId,
+  enterpriseChannelAccountId,
+  enterpriseChannelId,
+  enterpriseIdentitySubject,
+  modelPolicyId,
+  type AssistantProfileId,
+  type EnterprisePrincipal,
+} from '@deepseek-ai/dsh-enterprise-identity'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WebSocketServer, type WebSocket } from 'ws'
 import EnterpriseWecomChannels, { wecomIdentitySubject, type Config as WecomChannelConfig } from '@deepseek-ai/dsh-channel-wecom'
@@ -21,16 +29,18 @@ export interface WireFrame {
 }
 
 export class FixtureCredentials extends CredentialProvider {
+  private readonly values = new Map<CredentialRef, string>([[credentialRef('WECOM_BOT_SECRET'), 'fixture-secret']])
   constructor(ctx: Context, private readonly config: { readonly missing?: boolean } = {}) { super(ctx) }
 
-  override resolve(_ref: CredentialRef): Promise<ResolvedCredential | undefined> {
-    return Promise.resolve(this.config.missing === true ? undefined : { value: 'fixture-secret', source: 'fixture' })
+  override resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+    const value = this.config.missing === true ? undefined : this.values.get(ref)
+    return Promise.resolve(value === undefined ? undefined : { value, source: 'fixture' })
   }
-  override describe(_ref: CredentialRef): Promise<CredentialInfo> {
-    return Promise.resolve({ configured: true, source: 'fixture', writable: false })
+  override describe(ref: CredentialRef): Promise<CredentialInfo> {
+    return Promise.resolve({ configured: this.values.has(ref), ...(this.values.has(ref) ? { source: 'fixture' } : {}), writable: true })
   }
-  override set(): Promise<void> { return Promise.reject(new Error('read-only fixture')) }
-  override unset(): Promise<void> { return Promise.reject(new Error('read-only fixture')) }
+  override set(ref: CredentialRef, value: string): Promise<void> { this.values.set(ref, value); return Promise.resolve() }
+  override unset(ref: CredentialRef): Promise<void> { this.values.delete(ref); return Promise.resolve() }
 }
 
 /** Deterministic corporate conversation Consumer for transport-only tests. */
@@ -173,6 +183,7 @@ export interface WecomHarness {
   readonly socket: WebSocket
   readonly server: FixtureServer
   readonly conversations: FixtureConversations
+  readonly principal: EnterprisePrincipal
   dispose(): Promise<void>
 }
 
@@ -180,7 +191,7 @@ async function provision(ctx: Context, options: {
   readonly assign?: boolean
   readonly bind?: boolean
   readonly disabled?: boolean
-}): Promise<AssistantProfileId> {
+}): Promise<{ readonly profileId: AssistantProfileId; readonly principal: EnterprisePrincipal }> {
   const employee = await ctx.enterpriseDirectory.createEmployee({ displayName: 'Employee A' })
   const profile = await ctx.enterpriseDirectory.createAssistantProfile({
     displayName: 'WeCom Assistant',
@@ -190,11 +201,27 @@ async function provision(ctx: Context, options: {
   if (options.assign !== false) {
     await ctx.enterpriseDirectory.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })
   }
-  if (options.bind !== false) {
-    await ctx.enterpriseDirectory.bindIdentity({ employeeId: employee.id, subject: wecomIdentitySubject('wecom', 'bot-a', 'user-a') })
-  }
+  const account = await ctx.enterpriseDirectory.createEmployeeChannelAccount({
+    employeeId: employee.id,
+    channelId: enterpriseChannelId('wecom'),
+    channelAccountId: enterpriseChannelAccountId('bot-a'),
+    credentialRef: credentialRef('WECOM_BOT_SECRET'),
+  })
+  if (options.bind !== false) await ctx.enterpriseDirectory.activateEmployeeChannelAccount({
+    employeeId: employee.id,
+    channelId: account.channelId,
+    channelAccountId: account.channelAccountId,
+    subject: wecomIdentitySubject('wecom', 'bot-a', 'user-a'),
+  })
   if (options.disabled === true) await ctx.enterpriseDirectory.setEmployeeStatus(employee.id, 'disabled')
-  return profile.id
+  return {
+    profileId: profile.id,
+    principal: Object.freeze({
+      employeeId: employeeId(employee.id),
+      subject: enterpriseIdentitySubject('ums', 'fixture-user'),
+      roles: Object.freeze(['employee' as const]),
+    }),
+  }
 }
 
 async function close(ctx: Context, wire: FixtureServer): Promise<void> {
@@ -203,7 +230,7 @@ async function close(ctx: Context, wire: FixtureServer): Promise<void> {
   await new Promise<void>((resolve) => { wire.server.close(() => { resolve() }) })
 }
 
-async function makeHarness(ctx: Context, wire: FixtureServer): Promise<WecomHarness> {
+async function makeHarness(ctx: Context, wire: FixtureServer, principal: EnterprisePrincipal): Promise<WecomHarness> {
   const socket = wire.connections[0]
   if (socket === undefined) throw new Error('fixture WebSocket was not connected')
   let disposed = false
@@ -212,6 +239,7 @@ async function makeHarness(ctx: Context, wire: FixtureServer): Promise<WecomHarn
     socket,
     server: wire,
     conversations: ctx.enterpriseConversations as unknown as FixtureConversations,
+    principal,
     async dispose() {
       if (disposed) return
       disposed = true
@@ -228,7 +256,7 @@ export async function setupDirect(options: {
   readonly missingSecret?: boolean
   readonly rejectResponseCount?: number
   readonly conversation?: ConstructorParameters<typeof FixtureConversations>[1]
-  readonly channel?: Omit<Partial<WecomChannelConfig>, 'bots'>
+  readonly channel?: Omit<Partial<WecomChannelConfig>, 'assistantProfileId'>
 } = {}): Promise<WecomHarness> {
   const wire = await fixtureServer(options.rejectResponseCount === undefined
     ? {}
@@ -237,16 +265,17 @@ export async function setupDirect(options: {
   try {
     await ctx.plugin(FixtureCredentials, options.missingSecret === undefined ? {} : { missing: options.missingSecret })
     await ctx.plugin(SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: '/data/dsh/tenants' })
-    const profileId = await provision(ctx, options)
+    const { profileId, principal } = await provision(ctx, options)
     await ctx.plugin(FixtureConversations, options.conversation)
     await ctx.plugin(EnterpriseWecomChannels, {
-      bots: [{ id: 'employee-assistant', botId: 'bot-a', secretRef: 'WECOM_BOT_SECRET', assistantProfileId: profileId, wsUrl: wire.url }],
+      assistantProfileId: profileId,
+      wsUrl: wire.url,
       connectTimeoutMs: 2_000,
       requestTimeoutMs: 2_000,
       heartbeatIntervalMs: 60_000,
       ...options.channel,
     })
-    return await makeHarness(ctx, wire)
+    return await makeHarness(ctx, wire, principal)
   } catch (error: unknown) {
     await close(ctx, wire)
     throw error
@@ -254,7 +283,10 @@ export async function setupDirect(options: {
 }
 
 /** Boot the checked-in fixture composition and channel through the real Loader. */
-export async function setupThroughLoader(configPath: string): Promise<WecomHarness> {
+export async function setupThroughLoader(
+  configPath: string,
+  options: { readonly bind?: boolean } = {},
+): Promise<WecomHarness> {
   const wire = await fixtureServer()
   const ctx = new Context()
   try {
@@ -278,18 +310,19 @@ export async function setupThroughLoader(configPath: string): Promise<WecomHarne
     } as unknown as NonNullable<typeof ctx.loader.internal>
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await ctx.loader.await()
-    const profileId = await provision(ctx, {})
+    const { profileId, principal } = await provision(ctx, options)
     await ctx.loader.create({
       name: '@deepseek-ai/dsh-channel-wecom',
       config: {
-        bots: [{ id: 'employee-assistant', botId: 'bot-a', secretRef: 'WECOM_BOT_SECRET', assistantProfileId: profileId, wsUrl: wire.url }],
+        assistantProfileId: profileId,
+        wsUrl: wire.url,
         connectTimeoutMs: 2_000,
         requestTimeoutMs: 2_000,
         heartbeatIntervalMs: 60_000,
       },
     })
     await ctx.loader.await()
-    return await makeHarness(ctx, wire)
+    return await makeHarness(ctx, wire, principal)
   } catch (error: unknown) {
     await close(ctx, wire)
     throw error

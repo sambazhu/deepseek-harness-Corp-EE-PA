@@ -12,9 +12,9 @@ The first channel supports employee private text only. Group identity, attachmen
 
 ## Decision
 
-Add `corp/channel-wecom` as a Consumer over `ctx.enterpriseDirectory` and `ctx.enterpriseConversations`. It uses the official `@wecom/aibot-node-sdk` directly and runs one client per configured bot. The deployment maps each bot to an administrator-owned `AssistantProfileId` and stores its secret as a `ctx.credentials` reference.
+Add `corp/channel-wecom` as a Consumer over `ctx.enterpriseDirectory` and `ctx.enterpriseConversations`. It uses the official `@wecom/aibot-node-sdk` directly and runs one client per employee-owned account. The deployment maps the channel to an administrator-owned `AssistantProfileId`; each authenticated employee may bind at most one bot through `corp/enterprise-wecom-web`, which stores the secret behind a generated `ctx.credentials` reference.
 
-The trusted WeCom subject is the encoded tuple `[botId, from.userid]` under a configured identity-provider id. The directory must already bind that subject to an active employee and assign the bot profile to the employee. The adapter never creates an employee or accepts an `employeeId` from a frame. Group and non-text frames receive fixed replies before identity or conversation lookup.
+Creating an account reserves the unique `(channelId, employeeId)` and `(channelId, botId)` rows in `pending` state before the secret is written. The employee receives a short-lived random code and must send the exact `绑定 <code>` text to the connected bot in private chat. Only this provider-side proof atomically binds the encoded `[botId, from.userid]` subject to the authenticated employee and activates the account. The permanent bot-owner row survives unbind so a bot with historical conversations cannot be reassigned to another employee. The adapter never creates an employee or accepts an `employeeId` from a frame. Group, non-text, unverified, and mismatched sender frames are rejected before conversation lookup.
 
 Add `EnterpriseChannelAccountId`, `EnterpriseChannelConversationId`, and `EnterpriseInboundMessageId` as bounded opaque transport values. Add two durable directory records:
 
@@ -25,7 +25,7 @@ Add `EnterpriseChannelAccountId`, `EnterpriseChannelConversationId`, and `Enterp
 
 The adapter sends a progress stream while processing and commits final text before transport delivery. A duplicate running frame observes the original task; a duplicate completed frame replays the recorded final text. Both can answer their callback request ids, but neither adds a user message or model turn. Reconnect and startup scan every unreplied receipt for the authenticated bot. Outbound delivery is at least once: a process failure after WeCom accepts a reply but before `replied` commits can resend the same text.
 
-The SDK logger is replaced with credential-free sinks because its default debug path includes complete callback bodies. Public status exposes only the deployment-local bot name, connection state, last authentication time, and stable failure classification. Startup authentication is fail-fast; later disconnects use the SDK's bounded reconnect policy.
+The SDK logger is replaced with credential-free sinks because its default debug path includes complete callback bodies. Public status exposes only employee and bot ids, verification and connection state, last authentication time, and stable failure classification. One employee's failed connection remains local to that account; later disconnects use the SDK's bounded reconnect policy.
 
 ## Alternatives considered
 
@@ -41,13 +41,13 @@ The SDK logger is replaced with credential-free sinks because its default debug 
 
 ## Consequences
 
-One employee reaches one bot/profile Session through private chat, while another bot or Web uses a distinct binding. Duplicate frames produce one durable user message and one model turn. Accepted work, terminal replies, and the exact route survive process restart in the corporate SQLite database.
+One employee manages and reaches one personal bot/profile Session through private chat, while another employee's bot and Web use distinct bindings. Duplicate frames produce one durable user message and one model turn. Accepted work, terminal replies, and the exact route survive process restart in the corporate SQLite database.
 
-The database now uses schema version 2 and intentionally rejects version 1 during the pre-release period. Receipt prompt and reply text remain until a retention and purge policy is implemented. Secret rotation requires reconnecting the bot. The same bot id must not be active in two processes because the official service permits one long connection. Group chat, attachments, quotes, voice, commands, and explicit conversation rotation remain unsupported.
+The database now uses schema version 3 and intentionally rejects earlier versions during the pre-release period. Receipt prompt and reply text remain until a retention and purge policy is implemented. Secret replacement requires unbind and a new provider-side verification. The same bot id must not be active in two processes because the official service permits one long connection. Group chat, attachments, quotes, voice, commands, and explicit conversation rotation remain unsupported.
 
 ## Testing
 
-Identity tests pin transport-id validation. SQLite tests pin paired binding/ownership publication, rollback, active reuse, receipt idempotency, conflicting replay rejection, exact routing identities, terminal transitions, and pending recovery queries. Conversation tests pin channel Session reuse, concurrent `runTurn()` sharing, exact durable turn selection, and pending-message recovery. The channel test runs the official SDK against a real local WebSocket server and the real SQLite provider; it proves authentication, progress/final frames, FIFO admission, one model turn for duplicate `msgid`, final-reply replay for both callback request ids, and group rejection before Agent admission.
+Identity tests pin transport-id validation. SQLite tests pin account uniqueness, activation, permanent bot ownership, paired binding/ownership publication, rollback, active reuse, receipt idempotency, conflicting replay rejection, exact routing identities, terminal transitions, and pending recovery queries. Conversation tests pin channel Session reuse, concurrent `runTurn()` sharing, exact durable turn selection, and pending-message recovery. Channel tests run the official SDK against a real local WebSocket server and the real SQLite provider; they prove pending verification, authentication, progress/final frames, FIFO admission, one model turn for duplicate `msgid`, final-reply replay for both callback request ids, and group rejection before Agent admission. Web tests prove authenticated employee routing, one-time-code display, action methods, and secret non-echo.
 
 Linux live validation must add real WeCom authentication, two bots, two employees, duplicate in-flight and completed frames, forced reconnect, process restart at every receipt state, disabled/unbound identities, FIFO concurrency, cross-tenant probes, and zero residual processes.
 

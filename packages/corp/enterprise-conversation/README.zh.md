@@ -4,7 +4,7 @@
 
 `ctx.enterpriseConversations` 是企业部署中唯一可以创建、恢复、提示、取消或列举员工 Session 的服务。每个方法都接收可信 `EnterprisePrincipal`，解析目录中的权威所有权，并在接触 Agent 或持久化 Session 之前拒绝跨员工 id。
 
-创建流程先预留所有权，在未发布 Agent 的 setup 中挂载所有权记录的 preset，并在同步发布点提交预留。渠道解析会把外部会话绑定和 Session 所有权作为一个事务预留。`runTurn()` 接纳调用方选定的持久 `MessageId`，把完整日志轮次与该输入精确关联，并在重试时复用已提交或待处理工作。恢复流程要求有效所有权，并拒绝所有权的工作区或 preset 与持久化 Session header 不一致的情况。服务停止时会排空自己创建的 Agent handle。
+创建流程先通过 `ctx.enterpriseModelPolicies` 解析所有权记录的模型策略，再预留所有权，在未发布 Agent 的 setup 中挂载记录的 preset 和 provider/model 选择，并在同步发布点提交预留。渠道解析会把外部会话绑定和 Session 所有权作为一个事务预留。`runTurn()` 接纳调用方选定的持久 `MessageId`，把完整日志轮次与该输入精确关联，并在重试时复用已提交或待处理工作。恢复流程要求有效所有权，并拒绝所有权的工作区或 preset 与持久化 Session header 不一致的情况。服务停止时会排空自己创建的 Agent handle。
 
 ## 模型体验
 
@@ -25,4 +25,4 @@
 ## 已知限制与后续工作
 
 - 第一版 API 接受文本 follow-up，并返回所选已完成轮次的最后一条助理文本。渠道适配器负责附件、格式、投递和重试策略。
-- 所有权会保存模型策略和扩展修订记录；其运行时 provider 在后续分支交付。
+- 所有权会保存扩展修订记录；其运行时组合 provider 在后续分支交付。

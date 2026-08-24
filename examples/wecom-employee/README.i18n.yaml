@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/wecom-employee/README.md
-README.md: 0a7007bead7080392f32608a0d8e97b3a0dde305
-README.zh.md: 39ec0b8437c28ceeaae8f899653ee37935456f6e
+README.md: d96ec4f922af595aec30f8dbffea3969c59f1a27
+README.zh.md: 0babc6864f9e3ee16e7e16b1082d6f93273300b9

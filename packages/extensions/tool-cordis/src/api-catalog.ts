@@ -666,7 +666,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the new Session identity and committed ownership.',
       },
       {
-        signature: 'resolveChannelConversation(principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput): Promise<EnterpriseConversation>',
+        signature: 'resolveChannelConversation( principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput, ): Promise<EnterpriseConversation>',
         description: 'Resolve or create one channel-local conversation under the authenticated employee\'s assignment for the account-selected profile.',
         parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'input', description: 'profile and exact external conversation identities.' }],
         returns: 'the active Session and ownership snapshot.',
@@ -769,6 +769,42 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the assignment, or `undefined` when the employee has not been assigned that profile.',
       },
       {
+        signature: 'abstract createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>',
+        description: 'Register one pending channel account for an authenticated employee. Each employee may own at most one account per channel, and an external account may belong to only one employee.',
+        parameters: [{ name: 'input', description: 'employee, channel, account, and secret reference.' }],
+        returns: 'the pending durable account.',
+      },
+      {
+        signature: 'abstract activateEmployeeChannelAccount(input: ActivateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>',
+        description: 'Bind provider-side user proof and activate the exact pending account in one transaction.',
+        parameters: [{ name: 'input', description: 'pending account owner and provider-authenticated subject.' }],
+        returns: 'the active durable account.',
+      },
+      {
+        signature: 'abstract getEmployeeChannelAccount(channel: EnterpriseChannelId, employee: EmployeeId): Promise<EmployeeChannelAccountRecord | undefined>',
+        description: 'Read one employee\'s account for a channel.',
+        parameters: [{ name: 'channel', description: 'owning channel adapter.' }, { name: 'employee', description: 'authenticated employee owner.' }],
+        returns: 'the account, or `undefined` when the employee has not configured one.',
+      },
+      {
+        signature: 'abstract getChannelAccount( channel: EnterpriseChannelId, account: EnterpriseChannelAccountId, ): Promise<EmployeeChannelAccountRecord | undefined>',
+        description: 'Read one provider account for channel-side routing.',
+        parameters: [{ name: 'channel', description: 'owning channel adapter.' }, { name: 'account', description: 'provider account identity.' }],
+        returns: 'the account, or `undefined` when it is not configured.',
+      },
+      {
+        signature: 'abstract listEmployeeChannelAccounts(channel: EnterpriseChannelId): Promise<EmployeeChannelAccountRecord[]>',
+        description: 'List all configured accounts for one channel during runtime recovery.',
+        parameters: [{ name: 'channel', description: 'owning channel adapter.' }],
+        returns: 'accounts ordered by creation time and employee id.',
+      },
+      {
+        signature: 'abstract removeEmployeeChannelAccount( channel: EnterpriseChannelId, employee: EmployeeId, ): Promise<EmployeeChannelAccountRecord | undefined>',
+        description: 'Remove one employee-owned account. A previously activated account keeps its historical owner so old conversations cannot be exposed by transfer.',
+        parameters: [{ name: 'channel', description: 'owning channel adapter.' }, { name: 'employee', description: 'authenticated employee owner.' }],
+        returns: 'the removed account, or `undefined` when absent.',
+      },
+      {
         signature: 'abstract reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation>',
         description: 'Prepare authoritative Session ownership before Agent creation.',
         parameters: [{ name: 'input', description: 'Session, assignment, and channel identities.' }],
@@ -817,7 +853,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the receipt, or `undefined` when it was never admitted.',
       },
       {
-        signature: 'abstract listPendingInboundReceipts(channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId): Promise<InboundReceiptRecord[]>',
+        signature: 'abstract listPendingInboundReceipts( channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId, ): Promise<InboundReceiptRecord[]>',
         description: 'List accepted work and terminal replies still awaiting delivery for one channel account.',
         parameters: [{ name: 'channelId', description: 'owning channel adapter.' }, { name: 'accountId', description: 'configured channel account.' }],
         returns: 'unreplied receipts oldest first.',
@@ -843,6 +879,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'enterpriseModelPolicies',
+    summary: 'Static administrator policy provider consumed by corporate conversation entry points.',
+    description: 'Static administrator policy provider consumed by corporate conversation entry points.',
+    methods: [
+      {
+        signature: 'resolve(id: ModelPolicyId): ModelSelection',
+        description: 'Resolve one profile-selected policy to a detached Agent model selection. Policy ids are immutable deployment identities: change routing by creating a new id and assigning it to future assistant profiles.',
+        parameters: [{ name: 'id', description: 'model policy snapshotted in corporate Session ownership.' }],
+        returns: 'detached provider, model, and optional reasoning selection.',
+      },
+    ],
+  },
+  {
     key: 'enterpriseWebSessions',
     summary: 'In-memory Web login sessions backed by UMS grants and directory principals.',
     description: 'In-memory Web login sessions backed by UMS grants and directory principals.',
@@ -858,16 +907,51 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'enterpriseWecomChannels',
-    summary: 'Multi-bot WeCom private-chat runtime over durable corporate routing.',
-    description: 'Multi-bot WeCom private-chat runtime over durable corporate routing.',
+    summary: 'Employee-owned WeCom private-chat runtime over durable corporate routing.',
+    description: 'Employee-owned WeCom private-chat runtime over durable corporate routing.',
     methods: [
       {
         signature: 'listStatuses(): readonly WecomBotStatus[]',
-        description: 'Return credential-free status for every configured bot.',
+        description: 'Return credential-free status for every employee-owned bot.',
         parameters: [],
-        returns: 'immutable status snapshots in configuration order.',
+        returns: 'immutable status snapshots in durable account order.',
+      },
+      {
+        signature: 'async bindingView(principal: EnterprisePrincipal): Promise<EmployeeWecomBindingView>',
+        description: 'Read the authenticated employee\'s bot and current verification challenge.',
+        parameters: [{ name: 'principal', description: 'active employee resolved from a trusted Web session.' }],
+        returns: 'employee-only binding state without credential values.',
+      },
+      {
+        signature: 'bind( principal: EnterprisePrincipal, input: BindEmployeeWecomBotInput, ): Promise<EmployeeWecomBindingView>',
+        description: 'Register one personal bot for the authenticated employee and start its connection.',
+        parameters: [{ name: 'principal', description: 'active employee resolved from a trusted Web session.' }, { name: 'input', description: 'provider bot id and operation-local secret.' }],
+        returns: 'pending binding with a short-lived provider-side verification code.',
+      },
+      {
+        signature: 'regenerateVerificationCode( principal: EnterprisePrincipal, ): Promise<EmployeeWecomBindingView>',
+        description: 'Mint a replacement verification code for the employee\'s pending bot.',
+        parameters: [{ name: 'principal', description: 'active employee resolved from a trusted Web session.' }],
+        returns: 'refreshed employee-only binding state.',
+      },
+      {
+        signature: 'retry( principal: EnterprisePrincipal, ): Promise<EmployeeWecomBindingView>',
+        description: 'Retry the authenticated employee\'s current bot connection.',
+        parameters: [{ name: 'principal', description: 'active employee resolved from a trusted Web session.' }],
+        returns: 'current credential-free status after the attempt.',
+      },
+      {
+        signature: 'unbind( principal: EnterprisePrincipal, ): Promise<void>',
+        description: 'Stop and remove the authenticated employee\'s bot and stored secret.',
+        parameters: [{ name: 'principal', description: 'active employee resolved from a trusted Web session.' }],
       },
     ],
+  },
+  {
+    key: 'enterpriseWecomWeb',
+    summary: 'Server-rendered employee self-service Web Consumer for the WeCom channel.',
+    description: 'Server-rendered employee self-service Web Consumer for the WeCom channel.',
+    methods: [],
   },
   {
     key: 'fileReferences',
@@ -2969,6 +3053,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AcceptInboundReceiptResult {\n    readonly created: boolean;\n    readonly receipt: InboundReceiptRecord;\n}',
   },
   {
+    name: 'ActivateEmployeeChannelAccountInput',
+    declaration: 'export interface ActivateEmployeeChannelAccountInput {\n    readonly employeeId: EmployeeId;\n    readonly channelId: EnterpriseChannelId;\n    readonly channelAccountId: EnterpriseChannelAccountId;\n    readonly subject: EnterpriseIdentitySubject;\n}',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
@@ -3099,6 +3187,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BashEnvVariableInfo',
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
+  },
+  {
+    name: 'BindEmployeeWecomBotInput',
+    declaration: 'export interface BindEmployeeWecomBotInput {\n    readonly botId: string;\n    readonly secret: string;\n}',
   },
   {
     name: 'BindIdentityInput',
@@ -3293,6 +3385,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateAssistantProfileInput {\n    readonly displayName: string;\n    readonly agentPreset: string;\n    readonly modelPolicyId: ModelPolicyId;\n}',
   },
   {
+    name: 'CreateEmployeeChannelAccountInput',
+    declaration: 'export interface CreateEmployeeChannelAccountInput {\n    readonly employeeId: EmployeeId;\n    readonly channelId: EnterpriseChannelId;\n    readonly channelAccountId: EnterpriseChannelAccountId;\n    readonly credentialRef: CredentialRef;\n}',
+  },
+  {
     name: 'CreateEmployeeInput',
     declaration: 'export interface CreateEmployeeInput {\n    readonly displayName?: string;\n    readonly roles?: readonly EnterpriseRole[];\n}',
   },
@@ -3437,6 +3533,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EmployeeAssistantRecord {\n    readonly id: EmployeeAssistantId;\n    readonly employeeId: EmployeeId;\n    readonly profileId: AssistantProfileId;\n    readonly workspace: string;\n    readonly extensionRevisionId?: EmployeeExtensionRevisionId;\n    readonly status: EnterpriseRecordStatus;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
+    name: 'EmployeeChannelAccountRecord',
+    declaration: 'export interface EmployeeChannelAccountRecord {\n    readonly channelId: EnterpriseChannelId;\n    readonly employeeId: EmployeeId;\n    readonly channelAccountId: EnterpriseChannelAccountId;\n    readonly credentialRef: CredentialRef;\n    readonly state: EmployeeChannelAccountState;\n    readonly subject?: EnterpriseIdentitySubject;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'EmployeeChannelAccountState',
+    declaration: 'export type EmployeeChannelAccountState = \'pending\' | \'active\';',
+  },
+  {
     name: 'EmployeeExtensionRevisionId',
     declaration: 'export type EmployeeExtensionRevisionId = Branded<\'EmployeeExtensionRevisionId\'>;',
   },
@@ -3447,6 +3551,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EmployeeRecord',
     declaration: 'export interface EmployeeRecord {\n    readonly id: EmployeeId;\n    readonly status: EnterpriseRecordStatus;\n    readonly displayName?: string;\n    readonly roles: readonly EnterpriseRole[];\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'EmployeeWecomBindingView',
+    declaration: 'export interface EmployeeWecomBindingView {\n    readonly status?: WecomBotStatus;\n    readonly verificationCode?: string;\n    readonly verificationExpiresAt?: number;\n}',
   },
   {
     name: 'EncodedImageAttachment',
@@ -5214,7 +5322,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WecomBotStatus',
-    declaration: 'export interface WecomBotStatus {\n    readonly id: string;\n    readonly state: WecomConnectionState;\n    readonly connectedAt?: number;\n    readonly lastError?: string;\n}',
+    declaration: 'export interface WecomBotStatus {\n    readonly employeeId: EmployeeId;\n    readonly botId: EnterpriseChannelAccountId;\n    readonly bindingState: \'pending\' | \'active\';\n    readonly state: WecomConnectionState;\n    readonly connectedAt?: number;\n    readonly lastError?: string;\n}',
   },
   {
     name: 'WecomConnectionState',

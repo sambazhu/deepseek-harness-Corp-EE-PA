@@ -25,6 +25,7 @@ This authentication slice does not make the existing personal `/api` employee-re
 | `EmployeeRecord` | Internal employee lifecycle and roles. |
 | `AssistantProfileRecord` | Administrator-owned preset and model-policy selection. |
 | `EmployeeAssistantRecord` | Employee assignment with canonical workspace and optional extension revision. |
+| `EmployeeChannelAccountRecord` | One employee-owned external account per channel, including credential reference and provider-verification state. |
 | `SessionOwnershipRecord` | Authoritative employee, channel, workspace, preset, model-policy, and extension snapshot for one Session. |
 | `ChannelConversationBindingRecord` | Atomic mapping from one channel account/conversation to its employee-owned Session. |
 | `InboundReceiptRecord` | Durable provider-message admission, exact Harness input identity, terminal reply, and delivery state. |
@@ -39,9 +40,15 @@ Conversation creation reserves a `provisioning` ownership row before unpublished
 
 Every create, resume, prompt, cancel, and list operation accepts an `EnterprisePrincipal` and checks active ownership before reading or driving a Session. Resume also requires the durable Session header's workspace and preset to equal the ownership snapshot. Web and WeCom use distinct channel ids, so their conversations remain separate while sharing the same employee assistant assignment. A channel binding and its Session ownership publish in one SQLite transaction; an unpublished Agent cannot leave either half active.
 
+## Administrator model policy
+
+`ctx.enterpriseModelPolicies` resolves the `ModelPolicyId` recorded in an assistant profile to an administrator-configured provider, model, and optional reasoning effort. `ctx.enterpriseConversations` applies that selection before Agent creation and cold resume. Employee settings and channel entry points cannot replace the route, and an unknown policy fails before an Agent or Session is published.
+
 ## WeCom private-chat channel
 
-`ctx.enterpriseWecomChannels` runs one official AI Bot WebSocket client per configured bot. A bot selects an administrator-owned assistant profile and resolves its secret through `ctx.credentials`. Incoming private text is authorized through the pre-bound `(botId, userid)` subject; unknown or disabled employees never produce an Agent. Group and non-text frames receive fixed channel errors before directory conversation lookup.
+`ctx.enterpriseWecomChannels` runs one official AI Bot WebSocket client for each employee account stored by the directory. Each employee may own at most one WeCom bot. The deployment selects one administrator-owned assistant profile for the channel, while the authenticated employee registers a Bot ID and secret at `/corp/wecom`. The account remains `pending` until the employee sends the displayed one-time `绑定 <code>` command to that bot in private chat. That provider-side proof binds `[botId, userid]` to the same `employeeId` authenticated by UMS; an arbitrary first sender cannot claim the bot.
+
+The secret is stored through `ctx.credentials` behind an account-specific reference and never returned to the browser. After verification, a bot id retains its first employee owner across unbind, so an old external conversation cannot be transferred to another employee; a removed pending account creates no permanent claim. One employee's connection failure is isolated from other bots. Unknown, mismatched, or disabled employees never produce an Agent. Group and non-text frames receive fixed channel errors before directory conversation lookup.
 
 The adapter inserts `(botId, msgid)` as a durable receipt before routing. It then resolves the employee's assignment, selects the bot/user channel Session, reserves one stable Harness `MessageId`, and waits for the complete logged turn selected by that exact input. Messages for the same bot/user pair execute FIFO. Duplicate in-flight or completed frames observe the original work and replay its final reply without adding another model turn.
 
@@ -94,7 +101,7 @@ async create(principal: EnterprisePrincipal, input: CreateEnterpriseConversation
  * @param input - profile and exact external conversation identities.
  * @returns the active Session and ownership snapshot.
  */
-resolveChannelConversation(principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput): Promise<EnterpriseConversation>
+resolveChannelConversation( principal: EnterprisePrincipal, input: ResolveEnterpriseChannelConversationInput, ): Promise<EnterpriseConversation>
 
 /**
  * Resume an employee-owned Session when cold, or return its live identity.
@@ -142,7 +149,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:143`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:144`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -225,6 +232,54 @@ abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistan
 abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
 
 /**
+ * Register one pending channel account for an authenticated employee. Each
+ * employee may own at most one account per channel, and an external account
+ * may belong to only one employee.
+ * @param input - employee, channel, account, and secret reference.
+ * @returns the pending durable account.
+ */
+abstract createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+/**
+ * Bind provider-side user proof and activate the exact pending account in one transaction.
+ * @param input - pending account owner and provider-authenticated subject.
+ * @returns the active durable account.
+ */
+abstract activateEmployeeChannelAccount(input: ActivateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+/**
+ * Read one employee's account for a channel.
+ * @param channel - owning channel adapter.
+ * @param employee - authenticated employee owner.
+ * @returns the account, or `undefined` when the employee has not configured one.
+ */
+abstract getEmployeeChannelAccount(channel: EnterpriseChannelId, employee: EmployeeId): Promise<EmployeeChannelAccountRecord | undefined>
+
+/**
+ * Read one provider account for channel-side routing.
+ * @param channel - owning channel adapter.
+ * @param account - provider account identity.
+ * @returns the account, or `undefined` when it is not configured.
+ */
+abstract getChannelAccount( channel: EnterpriseChannelId, account: EnterpriseChannelAccountId, ): Promise<EmployeeChannelAccountRecord | undefined>
+
+/**
+ * List all configured accounts for one channel during runtime recovery.
+ * @param channel - owning channel adapter.
+ * @returns accounts ordered by creation time and employee id.
+ */
+abstract listEmployeeChannelAccounts(channel: EnterpriseChannelId): Promise<EmployeeChannelAccountRecord[]>
+
+/**
+ * Remove one employee-owned account. A previously activated account keeps
+ * its historical owner so old conversations cannot be exposed by transfer.
+ * @param channel - owning channel adapter.
+ * @param employee - authenticated employee owner.
+ * @returns the removed account, or `undefined` when absent.
+ */
+abstract removeEmployeeChannelAccount( channel: EnterpriseChannelId, employee: EmployeeId, ): Promise<EmployeeChannelAccountRecord | undefined>
+
+/**
  * Prepare authoritative Session ownership before Agent creation.
  * @param input - Session, assignment, and channel identities.
  * @returns a capability for the exact pending reservation.
@@ -289,7 +344,7 @@ abstract getInboundReceipt(key: InboundReceiptKey): Promise<InboundReceiptRecord
  * @param accountId - configured channel account.
  * @returns unreplied receipts oldest first.
  */
-abstract listPendingInboundReceipts(channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId): Promise<InboundReceiptRecord[]>
+abstract listPendingInboundReceipts( channelId: EnterpriseChannelId, accountId: EnterpriseChannelAccountId, ): Promise<InboundReceiptRecord[]>
 
 /**
  * Read active Session ownership.
@@ -317,7 +372,28 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:368`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:416`](../../packages/corp/enterprise-directory/src/index.ts)
+
+<a id="ctxenterprisemodelpolicies--enterprisemodelpolicies"></a>
+
+### `ctx.enterpriseModelPolicies` — `EnterpriseModelPolicies`
+
+Static administrator policy provider consumed by corporate conversation entry points.
+
+```ts cordis-catalog
+/**
+ * Resolve one profile-selected policy to a detached Agent model selection.
+ * Policy ids are immutable deployment identities: change routing by creating
+ * a new id and assigning it to future assistant profiles.
+ * @param id - model policy snapshotted in corporate Session ownership.
+ * @returns detached provider, model, and optional reasoning selection.
+ */
+resolve(id: ModelPolicyId): ModelSelection
+```
+
+Types: [ModelSelection](core.md)
+
+Source: [`packages/corp/enterprise-model-policy/src/index.ts:51`](../../packages/corp/enterprise-model-policy/src/index.ts)
 
 <a id="ctxenterprisewebsessions--enterprisewebsessionservice"></a>
 
@@ -341,15 +417,58 @@ Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/co
 
 ### `ctx.enterpriseWecomChannels` — `EnterpriseWecomChannels`
 
-Multi-bot WeCom private-chat runtime over durable corporate routing.
+Employee-owned WeCom private-chat runtime over durable corporate routing.
 
 ```ts cordis-catalog
 /**
- * Return credential-free status for every configured bot.
- * @returns immutable status snapshots in configuration order.
+ * Return credential-free status for every employee-owned bot.
+ * @returns immutable status snapshots in durable account order.
  */
 listStatuses(): readonly WecomBotStatus[]
+
+/**
+ * Read the authenticated employee's bot and current verification challenge.
+ * @param principal - active employee resolved from a trusted Web session.
+ * @returns employee-only binding state without credential values.
+ */
+async bindingView(principal: EnterprisePrincipal): Promise<EmployeeWecomBindingView>
+
+/**
+ * Register one personal bot for the authenticated employee and start its connection.
+ * @param principal - active employee resolved from a trusted Web session.
+ * @param input - provider bot id and operation-local secret.
+ * @returns pending binding with a short-lived provider-side verification code.
+ */
+bind( principal: EnterprisePrincipal, input: BindEmployeeWecomBotInput, ): Promise<EmployeeWecomBindingView>
+
+/**
+ * Mint a replacement verification code for the employee's pending bot.
+ * @param principal - active employee resolved from a trusted Web session.
+ * @returns refreshed employee-only binding state.
+ */
+regenerateVerificationCode( principal: EnterprisePrincipal, ): Promise<EmployeeWecomBindingView>
+
+/**
+ * Retry the authenticated employee's current bot connection.
+ * @param principal - active employee resolved from a trusted Web session.
+ * @returns current credential-free status after the attempt.
+ */
+retry( principal: EnterprisePrincipal, ): Promise<EmployeeWecomBindingView>
+
+/**
+ * Stop and remove the authenticated employee's bot and stored secret.
+ * @param principal - active employee resolved from a trusted Web session.
+ */
+unbind( principal: EnterprisePrincipal, ): Promise<void>
 ```
 
-Source: [`packages/corp/channel-wecom/src/index.ts:236`](../../packages/corp/channel-wecom/src/index.ts)
+Source: [`packages/corp/channel-wecom/src/index.ts:249`](../../packages/corp/channel-wecom/src/index.ts)
+
+<a id="ctxenterprisewecomweb--enterprisewecomweb"></a>
+
+### `ctx.enterpriseWecomWeb` — `EnterpriseWecomWeb`
+
+Server-rendered employee self-service Web Consumer for the WeCom channel.
+
+Source: [`packages/corp/enterprise-wecom-web/src/index.ts:50`](../../packages/corp/enterprise-wecom-web/src/index.ts)
 <!-- END GENERATED cordis-surface -->

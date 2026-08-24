@@ -54,12 +54,12 @@ describe('WeCom SDK runtime', () => {
       onMessage: (frame) => { received.resolve(frame) },
       onAuthenticated: () => { authenticated += 1 },
     })
-    expect(runtime.status).toEqual({ id: 'employee-assistant', state: 'stopped' })
+    expect(runtime.status).toEqual({ state: 'stopped' })
     expect(() => runtime.sendMarkdown('user-a', 'before start')).toThrow('is not connected')
 
     await runtime.start('fixture-secret', new AbortController().signal)
     expect(authenticated).toBe(1)
-    expect(runtime.status).toMatchObject({ id: 'employee-assistant', state: 'connected' })
+    expect(runtime.status).toMatchObject({ state: 'connected' })
     expect(typeof runtime.status.connectedAt).toBe('number')
     wire.connections[0]?.send(callback('callback-runtime', 'message-runtime'))
     const frame = await received.promise
@@ -70,7 +70,7 @@ describe('WeCom SDK runtime', () => {
     expect(wire.sent.map(item => item.cmd)).toEqual(['aibot_respond_msg', 'aibot_send_msg'])
 
     await runtime.stop()
-    expect(runtime.status).toMatchObject({ id: 'employee-assistant', state: 'stopped' })
+    expect(runtime.status).toMatchObject({ state: 'stopped' })
     expect(typeof runtime.status.connectedAt).toBe('number')
   })
 
@@ -123,7 +123,6 @@ describe('WeCom SDK runtime', () => {
     clientOf(runtime).emit('error', new WSAuthFailureError(1))
     await expect(starting).rejects.toBeInstanceOf(WSAuthFailureError)
     expect(runtime.status).toEqual({
-      id: 'employee-assistant',
       state: 'failed',
       lastError: 'WSAuthFailureError',
     })
@@ -153,7 +152,7 @@ describe('WeCom SDK runtime', () => {
     await waitFor(() => wire?.auth.length === 1)
     controller.abort(reason)
     await expect(starting).rejects.toThrow(message)
-    expect(runtime.status).toEqual({ id: 'employee-assistant', state: 'stopped' })
+    expect(runtime.status).toEqual({ state: 'stopped' })
   })
 
   it('honors an already aborted lifecycle before creating a client', async () => {
@@ -161,7 +160,7 @@ describe('WeCom SDK runtime', () => {
     const controller = new AbortController()
     controller.abort(new Error('already stopped'))
     await expect(runtime.start('fixture-secret', controller.signal)).rejects.toThrow('already stopped')
-    expect(runtime.status).toEqual({ id: 'employee-assistant', state: 'stopped' })
+    expect(runtime.status).toEqual({ state: 'stopped' })
   })
 
   it('normalizes a non-Error synchronous SDK connection failure', async () => {
@@ -169,7 +168,6 @@ describe('WeCom SDK runtime', () => {
     const runtime = runtimeFor(undefined)
     await expect(runtime.start('fixture-secret', new AbortController().signal)).rejects.toBe('fixture failure')
     expect(runtime.status).toEqual({
-      id: 'employee-assistant',
       state: 'failed',
       lastError: 'connection-failed',
     })

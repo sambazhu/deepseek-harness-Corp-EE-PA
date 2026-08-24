@@ -7,7 +7,7 @@ import {
   WSReconnectExhaustedError,
 } from '@wecom/aibot-node-sdk'
 import type { BaseMessage, SendMsgBody, WsFrame, WSClientOptions } from '@wecom/aibot-node-sdk'
-import type { WecomBotStatus, WecomConnectionState } from './types.ts'
+import type { WecomConnectionState } from './types.ts'
 
 const ignoreSDKLog = (): void => {}
 
@@ -41,6 +41,16 @@ export interface WecomRuntimeCallbacks {
   readonly onAuthenticated: () => void
 }
 
+/** Credential-free transport-only status for one SDK client. */
+export interface WecomRuntimeStatus {
+  /** Current connection lifecycle state. */
+  readonly state: WecomConnectionState
+  /** Last successful authentication time in Unix epoch milliseconds. */
+  readonly connectedAt?: number
+  /** Stable failure classification without SDK payloads or credentials. */
+  readonly lastError?: string
+}
+
 /** One live official-SDK connection and its quiescent stop boundary. */
 export class WecomBotRuntime {
   private client: WSClient | undefined
@@ -60,9 +70,8 @@ export class WecomBotRuntime {
   ) {}
 
   /** Credential-free current status. */
-  get status(): WecomBotStatus {
+  get status(): WecomRuntimeStatus {
     return Object.freeze({
-      id: this.spec.id,
       state: this.state,
       ...(this.connectedAt === undefined ? {} : { connectedAt: this.connectedAt }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),

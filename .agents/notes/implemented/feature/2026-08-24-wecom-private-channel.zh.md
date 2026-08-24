@@ -12,9 +12,9 @@ Status: implemented
 
 ## 决策
 
-增加 `corp/channel-wecom`，作为 `ctx.enterpriseDirectory` 与 `ctx.enterpriseConversations` 之上的 Consumer。它直接使用官方 `@wecom/aibot-node-sdk`，并为每个已配置机器人运行一个客户端。部署把每个机器人映射到管理员拥有的 `AssistantProfileId`，其 secret 以 `ctx.credentials` 引用保存。
+增加 `corp/channel-wecom`，作为 `ctx.enterpriseDirectory` 与 `ctx.enterpriseConversations` 之上的 Consumer。它直接使用官方 `@wecom/aibot-node-sdk`，并为每个员工拥有的账号运行一个客户端。部署把渠道映射到管理员拥有的 `AssistantProfileId`；每名已认证员工最多通过 `corp/enterprise-wecom-web` 绑定一个机器人，其 secret 存放在生成的 `ctx.credentials` 引用后面。
 
-可信企微 subject 是配置身份 provider 下编码的 `[botId, from.userid]` 二元组。目录必须已经把该 subject 绑定到有效员工，并把机器人 profile 分配给该员工。适配器绝不创建员工，也不接受帧中的 `employeeId`。群聊和非文本帧会在身份或会话查询前收到固定回复。
+创建账号会先以 `pending` 状态预留唯一的 `(channelId, employeeId)` 和 `(channelId, botId)` 记录，再写入 secret。员工获得短期有效的随机验证码，必须在企业微信中私聊已连接机器人并发送精确的 `绑定 <code>` 文本。只有这项 provider 侧证明才会把编码的 `[botId, from.userid]` subject 原子绑定到已认证员工并激活账号。永久 bot 所有者记录在解除绑定后继续保留，防止把存在历史会话的机器人重新分配给其他员工。适配器绝不创建员工，也不接受帧中的 `employeeId`。群聊、非文本、未验证和发送者不匹配的帧会在会话查询前被拒绝。
 
 增加 `EnterpriseChannelAccountId`、`EnterpriseChannelConversationId` 和 `EnterpriseInboundMessageId`，作为有长度上限的不透明传输值。目录增加两种持久记录：
 
@@ -25,7 +25,7 @@ Status: implemented
 
 适配器在处理时发送进度 stream，并在传输投递前提交最终文本。重复的运行中帧观察原任务；重复的已完成帧重放已记录最终文本。两者都可以应答各自的回调 request id，但都不新增用户消息或模型轮次。重连和启动会扫描已认证机器人下的全部未回复回执。出站投递为至少一次：如果进程在企微接受回复后、`replied` 提交前失败，相同文本可能再次发送。
 
-SDK logger 被替换为不含凭据的空输出，因为其默认 debug 路径包含完整回调 body。公开状态只提供部署内机器人名称、连接状态、最近认证时间和稳定失败分类。启动认证快速失败；启动后的断连使用 SDK 的有界重连策略。
+SDK logger 被替换为不含凭据的空输出，因为其默认 debug 路径包含完整回调 body。公开状态只提供员工和 bot id、验证和连接状态、最近认证时间以及稳定失败分类。某名员工连接失败只影响该账号；连接后的断开使用 SDK 的有界重连策略。
 
 ## 考虑过的方案
 
@@ -41,13 +41,13 @@ SDK logger 被替换为不含凭据的空输出，因为其默认 debug 路径�
 
 ## 结果
 
-一名员工通过私聊进入一个 bot/profile Session，另一个机器人或 Web 使用不同绑定。重复帧只产生一条持久用户消息和一个模型轮次。已接纳工作、终态回复和精确路由通过企业 SQLite 数据库跨进程重启保留。
+一名员工通过私聊管理并进入自己的一个 bot/profile Session；另一名员工的机器人和 Web 使用不同绑定。重复帧只产生一条持久用户消息和一个模型轮次。已接纳工作、终态回复和精确路由通过企业 SQLite 数据库跨进程重启保留。
 
-数据库 schema 现在为版本 2，并按预发布约定拒绝版本 1。回执中的提示词与回复文本会保留，直到实现保留期限与清理策略。Secret 轮换需要重新连接机器人。官方服务只允许同一机器人存在一条长连接，因此相同 bot id 不能在两个进程中同时运行。群聊、附件、引用、语音、命令和明确的会话轮换仍不支持。
+数据库 schema 现在为版本 3，并按预发布约定拒绝早期版本。回执中的提示词与回复文本会保留，直到实现保留期限与清理策略。替换 secret 需要解除绑定并重新进行 provider 侧验证。官方服务只允许同一机器人存在一条长连接，因此相同 bot id 不能在两个进程中同时运行。群聊、附件、引用、语音、命令和明确的会话轮换仍不支持。
 
 ## 测试
 
-身份测试钉住传输 id 校验。SQLite 测试钉住绑定/所有权成对发布、回滚、active 复用、回执幂等、冲突重放拒绝、精确路由身份、终态转换和待恢复查询。会话测试钉住渠道 Session 复用、并发 `runTurn()` 共享、精确持久轮次选择和待处理消息恢复。渠道测试让官方 SDK 连接真实本地 WebSocket server 与真实 SQLite provider，证明认证、进度/最终帧、FIFO 准入、重复 `msgid` 只运行一个模型轮次、两个回调 request id 都获得最终回复，以及群聊在 Agent 准入前被拒绝。
+身份测试钉住传输 id 校验。SQLite 测试钉住账号唯一性、激活、永久 bot 所有权、绑定/所有权成对发布、回滚、active 复用、回执幂等、冲突重放拒绝、精确路由身份、终态转换和待恢复查询。会话测试钉住渠道 Session 复用、并发 `runTurn()` 共享、精确持久轮次选择和待处理消息恢复。渠道测试让官方 SDK 连接真实本地 WebSocket server 与真实 SQLite provider，证明 pending 验证、认证、进度/最终帧、FIFO 准入、重复 `msgid` 只运行一个模型轮次、两个回调 request id 都获得最终回复，以及群聊在 Agent 准入前被拒绝。Web 测试证明已认证员工路由、一次性验证码展示、操作方法和 secret 不回显。
 
 Linux 活体验证必须补充真实企微认证、两个机器人、两名员工、运行中与已完成重复帧、强制重连、每个回执状态下的进程重启、停用/未绑定身份、FIFO 并发、跨租户探针和零残留进程。
 

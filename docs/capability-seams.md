@@ -16,9 +16,13 @@ flowchart LR
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
   pkg_channel_wecom["channel-wecom"]
+  pkg_enterprise_model_policy["enterprise-model-policy"]
+  svc_enterpriseModelPolicies["ctx.enterpriseModelPolicies<br/>Administrator-owned corporate model policies"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
   svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
+  pkg_enterprise_wecom_web["enterprise-wecom-web"]
   svc_enterpriseWecomChannels["ctx.enterpriseWecomChannels<br/>WeCom private-chat channel runtime"]
+  svc_enterpriseWecomWeb["ctx.enterpriseWecomWeb<br/>Authenticated employee WeCom binding page"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -244,7 +248,9 @@ flowchart LR
   pkg_enterprise_conversation --> svc_enterpriseConversations
   pkg_enterprise_directory --> svc_enterpriseDirectory
   pkg_enterprise_directory_sqlite --> svc_enterpriseDirectory
+  pkg_enterprise_model_policy --> svc_enterpriseModelPolicies
   pkg_enterprise_web_auth --> svc_enterpriseWebSessions
+  pkg_enterprise_wecom_web --> svc_enterpriseWecomWeb
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
   pkg_fs --> svc_fs
@@ -349,6 +355,8 @@ flowchart LR
   svc_enterpriseDirectory --> pkg_channel_wecom
   svc_enterpriseDirectory --> pkg_enterprise_conversation
   svc_enterpriseDirectory --> pkg_enterprise_web_auth
+  svc_enterpriseWebSessions --> pkg_enterprise_wecom_web
+  svc_enterpriseWecomChannels --> pkg_enterprise_wecom_web
   svc_fs --> pkg_tool_fs
   svc_invariants --> pkg_agent
   svc_invariants --> pkg_agent_loop
@@ -446,9 +454,11 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | The UMS provider validates employee credentials and keeps provider tokens inside a short-lived server-side grant; the Web adapter consumes only the trusted identity tuple. |
 | `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`channel-wecom`](../packages/corp/channel-wecom) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
+| `ctx.enterpriseModelPolicies` | `core` | [`enterprise-model-policy`](../packages/corp/enterprise-model-policy) | - | - | - | Resolves the model-policy id recorded in Session ownership to the provider and model selection used by corporate Agent creation and cold resume. |
 | `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | - | - | The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal. |
-| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | - | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
-| `ctx.enterpriseWecomChannels` | `core` | [`channel-wecom`](../packages/corp/channel-wecom) | - | - | - | Runs official AI Bot WebSocket clients, admits durable receipts, resolves bound employees, and delegates exact FIFO turns to the corporate conversation service. |
+| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
+| `ctx.enterpriseWecomChannels` | `core` | [`channel-wecom`](../packages/corp/channel-wecom) | - | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | Runs official AI Bot WebSocket clients for employee-owned accounts, verifies pending bindings, admits durable receipts, and delegates exact FIFO turns to the corporate conversation service. |
+| `ctx.enterpriseWecomWeb` | `core` | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | - | - | Lets the current UMS-authenticated employee register, verify, retry, and remove their one personal WeCom bot without exposing its secret. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |

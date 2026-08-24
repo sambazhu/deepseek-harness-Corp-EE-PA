@@ -3914,6 +3914,9 @@ importers:
       '@deepseek-ai/dsh-enterprise-identity':
         specifier: workspace:^
         version: link:../enterprise-identity
+      '@deepseek-ai/dsh-enterprise-model-policy':
+        specifier: workspace:^
+        version: link:../enterprise-model-policy
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -3932,6 +3935,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../credentials/credentials
       '@deepseek-ai/dsh-enterprise-identity':
         specifier: workspace:^
         version: link:../enterprise-identity
@@ -3954,6 +3960,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../credentials/credentials
       '@deepseek-ai/dsh-enterprise-directory':
         specifier: workspace:^
         version: link:../enterprise-directory
@@ -3981,6 +3990,28 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+
+  packages/corp/enterprise-model-policy:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@deepseek-ai/dsh-enterprise-identity':
+        specifier: workspace:^
+        version: link:../enterprise-identity
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
 
   packages/corp/enterprise-web-auth:
     dependencies:
@@ -4015,6 +4046,33 @@ importers:
       '@deepseek-ai/dsh-enterprise-identity':
         specifier: workspace:^
         version: link:../enterprise-identity
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      playwright:
+        specifier: ^1.49.0
+        version: 1.61.1
+
+  packages/corp/enterprise-wecom-web:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-channel-wecom':
+        specifier: workspace:^
+        version: link:../channel-wecom
+      '@deepseek-ai/dsh-enterprise-directory':
+        specifier: workspace:^
+        version: link:../enterprise-directory
+      '@deepseek-ai/dsh-enterprise-identity':
+        specifier: workspace:^
+        version: link:../enterprise-identity
+      '@deepseek-ai/dsh-enterprise-web-auth':
+        specifier: workspace:^
+        version: link:../enterprise-web-auth
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:^
         version: link:../../host/webserver

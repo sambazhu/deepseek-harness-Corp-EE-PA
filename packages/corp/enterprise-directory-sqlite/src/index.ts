@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { MessageId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
@@ -24,6 +25,7 @@ import {
 } from '@deepseek-ai/dsh-enterprise-identity'
 import EnterpriseDirectory, {
   EnterpriseDirectoryError,
+  type ActivateEmployeeChannelAccountInput,
   type AssignEmployeeAssistantInput,
   type AcceptInboundReceiptInput,
   type AcceptInboundReceiptResult,
@@ -34,7 +36,10 @@ import EnterpriseDirectory, {
   type CompleteInboundReceiptInput,
   type CreateAssistantProfileInput,
   type CreateEmployeeInput,
+  type CreateEmployeeChannelAccountInput,
   type EmployeeAssistantRecord,
+  type EmployeeChannelAccountRecord,
+  type EmployeeChannelAccountState,
   type EmployeeRecord,
   type EnterpriseRecordStatus,
   type FailInboundReceiptInput,
@@ -101,6 +106,25 @@ interface AssistantRow {
   readonly workspace: string
   readonly extension_revision_id: string | null
   readonly status: string
+  readonly created_at: number
+  readonly updated_at: number
+}
+
+interface ActiveAssistantRow extends AssistantRow {
+  readonly employee_status: string
+  readonly profile_status: string
+  readonly agent_preset: string
+  readonly model_policy_id: string
+}
+
+interface EmployeeChannelAccountRow {
+  readonly channel_id: string
+  readonly employee_id: string
+  readonly channel_account_id: string
+  readonly credential_ref: string
+  readonly state: string
+  readonly identity_provider_id: string | null
+  readonly identity_subject_id: string | null
   readonly created_at: number
   readonly updated_at: number
 }
@@ -226,6 +250,50 @@ function assistantRecord(row: AssistantRow): EmployeeAssistantRecord {
     workspace: row.workspace,
     ...(row.extension_revision_id === null ? {} : { extensionRevisionId: employeeExtensionRevisionId(row.extension_revision_id) }),
     status: status(row.status),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  })
+}
+
+function activeAssistant(db: DatabaseSync, assistant: ReturnType<typeof employeeAssistantId>): ActiveAssistantRow {
+  const source = one<ActiveAssistantRow>(db.prepare(`
+    SELECT a.*, e.status AS employee_status, p.status AS profile_status,
+           p.agent_preset, p.model_policy_id
+    FROM employee_assistants a
+    JOIN employees e ON e.id = a.employee_id
+    JOIN assistant_profiles p ON p.id = a.profile_id
+    WHERE a.id = ?
+  `), assistant)
+  if (source === undefined) throw new EnterpriseDirectoryError('not-found', `employee assistant "${assistant}" was not found`)
+  if (source.status !== 'active' || source.employee_status !== 'active' || source.profile_status !== 'active') {
+    throw new EnterpriseDirectoryError('disabled', `employee assistant "${assistant}" is disabled by its assignment, employee, or profile`)
+  }
+  return source
+}
+
+function employeeChannelAccountState(value: string): EmployeeChannelAccountState {
+  /* v8 ignore next -- the owned STRICT table CHECK admits only these two literals. */
+  if (value === 'pending' || value === 'active') return value
+  /* v8 ignore next -- reachable only after bypassing the provider-owned schema. */
+  throw new Error(`invalid durable employee channel account state "${value}"`)
+}
+
+function employeeChannelAccountRecord(row: EmployeeChannelAccountRow): EmployeeChannelAccountRecord {
+  const state = employeeChannelAccountState(row.state)
+  /* v8 ignore next -- the owned table CHECK requires both subject columns for active rows. */
+  if (state === 'active' && (row.identity_provider_id === null || row.identity_subject_id === null)) {
+    /* v8 ignore next -- reports external corruption when SQLite constraints were bypassed. */
+    throw new Error(`active employee channel account "${row.channel_id}/${row.channel_account_id}" has no identity subject`)
+  }
+  return Object.freeze({
+    channelId: enterpriseChannelId(row.channel_id),
+    employeeId: employeeId(row.employee_id),
+    channelAccountId: enterpriseChannelAccountId(row.channel_account_id),
+    credentialRef: credentialRef(row.credential_ref),
+    state,
+    ...(row.identity_provider_id === null || row.identity_subject_id === null
+      ? {}
+      : { subject: enterpriseIdentitySubject(row.identity_provider_id, row.identity_subject_id) }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   })
@@ -494,22 +562,146 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
     return row === undefined ? undefined : assistantRecord(row)
   }
 
+  override async createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const employee = one<EmployeeRow>(db.prepare('SELECT * FROM employees WHERE id = ?'), input.employeeId)
+      if (employee === undefined) throw new EnterpriseDirectoryError('not-found', `employee "${input.employeeId}" was not found`)
+      if (employee.status !== 'active') throw new EnterpriseDirectoryError('disabled', `employee "${input.employeeId}" is disabled`)
+      const owned = one<EmployeeChannelAccountRow>(db.prepare(
+        'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?',
+      ), input.channelId, input.employeeId)
+      if (owned !== undefined) throw new EnterpriseDirectoryError('conflict', `employee already has a ${input.channelId} channel account`)
+      const account = one<EmployeeChannelAccountRow>(db.prepare(
+        'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND channel_account_id = ?',
+      ), input.channelId, input.channelAccountId)
+      if (account !== undefined) throw new EnterpriseDirectoryError('conflict', 'external channel account is already bound to another employee')
+      const historicalOwner = one<{ employee_id: string }>(db.prepare(
+        'SELECT employee_id FROM channel_account_owners WHERE channel_id = ? AND channel_account_id = ?',
+      ), input.channelId, input.channelAccountId)
+      if (historicalOwner !== undefined && historicalOwner.employee_id !== input.employeeId) {
+        throw new EnterpriseDirectoryError('conflict', 'external channel account is owned by another employee')
+      }
+      const ref = one<EmployeeChannelAccountRow>(db.prepare(
+        'SELECT * FROM employee_channel_accounts WHERE credential_ref = ?',
+      ), input.credentialRef)
+      if (ref !== undefined) throw new EnterpriseDirectoryError('conflict', 'channel credential reference is already in use')
+      const now = Date.now()
+      db.prepare('INSERT INTO employee_channel_accounts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.channelId, input.employeeId, input.channelAccountId, input.credentialRef, 'pending', null, null, now, now)
+      const inserted = one<EmployeeChannelAccountRow>(db.prepare(
+        'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?',
+      ), input.channelId, input.employeeId)
+      /* v8 ignore next -- the insert and read share one immediate transaction on the owned schema. */
+      if (inserted === undefined) throw new EnterpriseDirectoryError('invalid-state', 'employee channel account disappeared after creation')
+      return employeeChannelAccountRecord(inserted)
+    })
+  }
+
+  override async activateEmployeeChannelAccount(input: ActivateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const statement = db.prepare('SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?')
+      const current = one<EmployeeChannelAccountRow>(statement, input.channelId, input.employeeId)
+      if (current === undefined) throw new EnterpriseDirectoryError('not-found', 'employee channel account was not found')
+      if (current.channel_account_id !== input.channelAccountId) {
+        throw new EnterpriseDirectoryError('ownership-mismatch', 'channel account disagrees with the authenticated employee binding')
+      }
+      if (current.state === 'active') {
+        if (current.identity_provider_id !== input.subject.providerId || current.identity_subject_id !== input.subject.subjectId) {
+          throw new EnterpriseDirectoryError('conflict', 'employee channel account is already verified by another provider identity')
+        }
+        return employeeChannelAccountRecord(current)
+      }
+      const historicalOwner = one<{ employee_id: string }>(db.prepare(
+        'SELECT employee_id FROM channel_account_owners WHERE channel_id = ? AND channel_account_id = ?',
+      ), input.channelId, input.channelAccountId)
+      /* v8 ignore next -- create rejects this owner mismatch before a pending row can reach activation. */
+      if (historicalOwner !== undefined && historicalOwner.employee_id !== input.employeeId) {
+        /* v8 ignore next -- defensive against an out-of-band database rewrite between operations. */
+        throw new EnterpriseDirectoryError('conflict', 'external channel account is owned by another employee')
+      }
+      const existing = one<{ employee_id: string }>(db.prepare(
+        'SELECT employee_id FROM identity_bindings WHERE provider_id = ? AND subject_id = ?',
+      ), input.subject.providerId, input.subject.subjectId)
+      if (existing !== undefined && existing.employee_id !== input.employeeId) {
+        throw new EnterpriseDirectoryError('conflict', 'external identity is already bound to another employee')
+      }
+      const now = Date.now()
+      if (historicalOwner === undefined) {
+        db.prepare('INSERT INTO channel_account_owners VALUES (?, ?, ?, ?)')
+          .run(input.channelId, input.channelAccountId, input.employeeId, now)
+      }
+      if (existing === undefined) {
+        db.prepare('INSERT INTO identity_bindings VALUES (?, ?, ?, ?)')
+          .run(input.subject.providerId, input.subject.subjectId, input.employeeId, now)
+      }
+      db.prepare(`
+        UPDATE employee_channel_accounts
+        SET state = 'active', identity_provider_id = ?, identity_subject_id = ?, updated_at = ?
+        WHERE channel_id = ? AND employee_id = ? AND state = 'pending'
+      `).run(input.subject.providerId, input.subject.subjectId, now, input.channelId, input.employeeId)
+      const updated = one<EmployeeChannelAccountRow>(statement, input.channelId, input.employeeId)
+      /* v8 ignore next -- the update and read share one immediate transaction on the owned schema. */
+      if (updated === undefined) throw new EnterpriseDirectoryError('invalid-state', 'employee channel account disappeared after activation')
+      return employeeChannelAccountRecord(updated)
+    })
+  }
+
+  override async getEmployeeChannelAccount(
+    channel: ReturnType<typeof enterpriseChannelId>,
+    employee: ReturnType<typeof employeeId>,
+  ): Promise<EmployeeChannelAccountRecord | undefined> {
+    await this.operationBoundary()
+    const row = one<EmployeeChannelAccountRow>(this.database().prepare(
+      'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?',
+    ), channel, employee)
+    return row === undefined ? undefined : employeeChannelAccountRecord(row)
+  }
+
+  override async getChannelAccount(
+    channel: ReturnType<typeof enterpriseChannelId>,
+    account: ReturnType<typeof enterpriseChannelAccountId>,
+  ): Promise<EmployeeChannelAccountRecord | undefined> {
+    await this.operationBoundary()
+    const row = one<EmployeeChannelAccountRow>(this.database().prepare(
+      'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND channel_account_id = ?',
+    ), channel, account)
+    return row === undefined ? undefined : employeeChannelAccountRecord(row)
+  }
+
+  override async listEmployeeChannelAccounts(
+    channel: ReturnType<typeof enterpriseChannelId>,
+  ): Promise<EmployeeChannelAccountRecord[]> {
+    await this.operationBoundary()
+    return all<EmployeeChannelAccountRow>(this.database().prepare(`
+      SELECT * FROM employee_channel_accounts
+      WHERE channel_id = ?
+      ORDER BY created_at, employee_id
+    `), channel).map(employeeChannelAccountRecord)
+  }
+
+  override async removeEmployeeChannelAccount(
+    channel: ReturnType<typeof enterpriseChannelId>,
+    employee: ReturnType<typeof employeeId>,
+  ): Promise<EmployeeChannelAccountRecord | undefined> {
+    await this.operationBoundary()
+    return this.transaction((db) => {
+      const current = one<EmployeeChannelAccountRow>(db.prepare(
+        'SELECT * FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?',
+      ), channel, employee)
+      if (current === undefined) return undefined
+      db.prepare('DELETE FROM employee_channel_accounts WHERE channel_id = ? AND employee_id = ?')
+        .run(channel, employee)
+      return employeeChannelAccountRecord(current)
+    })
+  }
+
   override async reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation> {
     await this.operationBoundary()
     const reservationId = randomUUID()
     const row = this.transaction((db) => {
-      const source = one<AssistantRow & { employee_status: string; profile_status: string; agent_preset: string; model_policy_id: string }>(db.prepare(`
-        SELECT a.*, e.status AS employee_status, p.status AS profile_status,
-               p.agent_preset, p.model_policy_id
-        FROM employee_assistants a
-        JOIN employees e ON e.id = a.employee_id
-        JOIN assistant_profiles p ON p.id = a.profile_id
-        WHERE a.id = ?
-      `), input.employeeAssistantId)
-      if (source === undefined) throw new EnterpriseDirectoryError('not-found', `employee assistant "${input.employeeAssistantId}" was not found`)
-      if (source.status !== 'active' || source.employee_status !== 'active' || source.profile_status !== 'active') {
-        throw new EnterpriseDirectoryError('disabled', `employee assistant "${input.employeeAssistantId}" is disabled by its assignment, employee, or profile`)
-      }
+      const source = activeAssistant(db, input.employeeAssistantId)
       const now = Date.now()
       db.prepare('INSERT INTO session_ownership VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(input.sessionId, reservationId, 'provisioning', source.id, source.employee_id, input.channelId, source.workspace, source.agent_preset, source.model_policy_id, source.extension_revision_id, now, null)
@@ -557,18 +749,7 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
         return { kind: 'existing' as const, binding }
       }
 
-      const source = one<AssistantRow & { employee_status: string; profile_status: string; agent_preset: string; model_policy_id: string }>(db.prepare(`
-        SELECT a.*, e.status AS employee_status, p.status AS profile_status,
-               p.agent_preset, p.model_policy_id
-        FROM employee_assistants a
-        JOIN employees e ON e.id = a.employee_id
-        JOIN assistant_profiles p ON p.id = a.profile_id
-        WHERE a.id = ?
-      `), input.employeeAssistantId)
-      if (source === undefined) throw new EnterpriseDirectoryError('not-found', `employee assistant "${input.employeeAssistantId}" was not found`)
-      if (source.status !== 'active' || source.employee_status !== 'active' || source.profile_status !== 'active') {
-        throw new EnterpriseDirectoryError('disabled', `employee assistant "${input.employeeAssistantId}" is disabled by its assignment, employee, or profile`)
-      }
+      const source = activeAssistant(db, input.employeeAssistantId)
       const now = Date.now()
       db.prepare('INSERT INTO session_ownership VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(input.sessionId, reservationId, 'provisioning', source.id, source.employee_id, input.channelId, source.workspace, source.agent_preset, source.model_policy_id, source.extension_revision_id, now, null)

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/corp/enterprise-directory-sqlite/README.md
-README.md: 77f2d075adadbb779098df5360f9c82b633833b5
-README.zh.md: 16bc019a01e376f6334d42dea2f6319f4f97a5f6
+README.md: f0e0729413f1d0b2f190bdba15b3b9925b3cafd5
+README.zh.md: 956083cedb24c3f251569d7d087dff59b9a573af

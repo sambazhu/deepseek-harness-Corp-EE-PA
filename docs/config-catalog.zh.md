@@ -400,10 +400,14 @@ export type Config = LocalConfig
 ```ts config-catalog
 /** Enterprise WeCom channel plugin configuration. */
 export interface Config {
-  /** One or more bot connections; ids and remote bot ids must be unique. */
-  readonly bots: readonly WecomBotConfig[]
+  /** Administrator-owned assistant profile shared by Web and personal WeCom bots. */
+  readonly assistantProfileId: string
   /** Identity-provider id owning encoded `(botId, userid)` subjects. */
   readonly identityProviderId?: string
+  /** Optional private-deployment WebSocket URL for every employee bot. */
+  readonly wsUrl?: string
+  /** Lifetime of an employee's provider-side verification code. */
+  readonly bindingCodeTtlMs?: number
   /** Deadline for one bot to authenticate during startup. */
   readonly connectTimeoutMs?: number
   /** Deadline for one accepted employee turn before cancellation. */
@@ -423,23 +427,9 @@ export interface Config {
   /** Maximum UTF-8 bytes accepted from one private text frame. */
   readonly maxInboundTextBytes?: number
 }
-
-/** One administrator-configured WeCom AI Bot connection. */
-export interface WecomBotConfig {
-  /** Deployment-local symbolic name used only in status and diagnostics. */
-  readonly id: string
-  /** Enterprise WeCom AI Bot id used for WebSocket authentication. */
-  readonly botId: string
-  /** Credential reference resolving the bot secret. */
-  readonly secretRef: string
-  /** Administrator-owned assistant profile assigned to this bot. */
-  readonly assistantProfileId: string
-  /** Optional private-deployment WebSocket URL. */
-  readonly wsUrl?: string
-}
 ```
 
-来源：[`packages/corp/channel-wecom/src/index.ts:37`](../packages/corp/channel-wecom/src/index.ts)
+来源：[`packages/corp/channel-wecom/src/index.ts:48`](../packages/corp/channel-wecom/src/index.ts)
 
 <a id="deepseek-aidsh-client-connection"></a>
 
@@ -686,7 +676,33 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:56`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:61`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-model-policy"></a>
+
+## `@deepseek-ai/dsh-enterprise-model-policy`
+
+```ts config-catalog
+/** Corporate model-policy plugin configuration. */
+export interface Config {
+  /** Complete deployment-owned policy directory. */
+  readonly policies: EnterpriseModelPolicyConfig[]
+}
+
+/** One administrator-configured immutable model policy. */
+export interface EnterpriseModelPolicyConfig {
+  /** Stable policy id referenced by assistant profiles. */
+  readonly id: string
+  /** Registered administrator-owned provider route. */
+  readonly provider: string
+  /** Provider-owned model id. */
+  readonly model: string
+  /** Optional adapter-owned reasoning effort. */
+  readonly reasoningEffort?: string
+}
+```
+
+来源：[`packages/corp/enterprise-model-policy/src/index.ts:22`](../packages/corp/enterprise-model-policy/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-web-auth"></a>
 
@@ -3445,7 +3461,8 @@ export interface Config {
 - `@deepseek-ai/dsh-command-goal` — 需要 `commands` · `goals`（[`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts)）
 - `@deepseek-ai/dsh-commands`（[`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts)）
 - `@deepseek-ai/dsh-cordis-client-runner`（[`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts)）
-- `@deepseek-ai/dsh-enterprise-conversation` — 需要 `agentPresets` · `agents` · `enterpriseDirectory` · `sessionPersistence`（[`packages/corp/enterprise-conversation/src/index.ts`](../packages/corp/enterprise-conversation/src/index.ts)）
+- `@deepseek-ai/dsh-enterprise-conversation` — 需要 `agentPresets` · `agents` · `enterpriseDirectory` · `enterpriseModelPolicies` · `sessionPersistence`（[`packages/corp/enterprise-conversation/src/index.ts`](../packages/corp/enterprise-conversation/src/index.ts)）
+- `@deepseek-ai/dsh-enterprise-wecom-web` — 需要 `enterpriseWebSessions` · `enterpriseWecomChannels` · `webServer`（[`packages/corp/enterprise-wecom-web/src/index.ts`](../packages/corp/enterprise-wecom-web/src/index.ts)）
 - `@deepseek-ai/dsh-fs-e2b` — 需要 `e2b`（[`packages/e2b/fs-e2b/src/index.ts`](../packages/e2b/fs-e2b/src/index.ts)）
 - `@deepseek-ai/dsh-fs-observation-policy`（[`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts)）
 - `@deepseek-ai/dsh-goal-round-driver` — 需要 `agents` · `goals` · `sessions`（[`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts)）

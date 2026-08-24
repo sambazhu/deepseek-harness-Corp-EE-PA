@@ -1,0 +1,35 @@
+{
+  "name": "@deepseek-ai/dsh-enterprise-wecom-web",
+  "description": "Authenticated employee Web binding flow for personal WeCom AI Bots",
+  "version": "0.1.0-rc.8",
+  "publishConfig": { "access": "public" },
+  "repository": { "type": "git", "url": "git+https://github.com/deepseek-ai/deepseek-harness.git", "directory": "packages/corp/enterprise-wecom-web" },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./invariant": { "types": "./lib/types/invariant.d.ts", "default": "./lib/invariant.js" },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib/index.js", "lib/invariant.js", "lib/types/**/*.d.ts"],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-channel-wecom": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-web-auth": "workspace:^",
+    "@deepseek-ai/dsh-host-webserver": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-channel-wecom": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-directory": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-web-auth": "workspace:^",
+    "@deepseek-ai/dsh-host-webserver": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^",
+    "playwright": "^1.49.0"
+  }
+}

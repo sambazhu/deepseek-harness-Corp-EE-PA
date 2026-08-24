@@ -378,6 +378,16 @@
         "tests/**/*.ts"
       ]
     },
+    "packages/corp/enterprise-wecom-web": {
+      "entry": [
+        "tests/**/*.spec.ts",
+        "tests/**/*.e2e.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ]
+    },
     "packages/attachment/attachment": {
       "project": [
         "src/**/*.ts"

@@ -17,6 +17,7 @@ import {
 } from '@deepseek-ai/dsh-enterprise-identity'
 import SqliteEnterpriseDirectory from '@deepseek-ai/dsh-enterprise-directory-sqlite'
 import EnterpriseConversationService from '@deepseek-ai/dsh-enterprise-conversation'
+import EnterpriseModelPolicies from '@deepseek-ai/dsh-enterprise-model-policy'
 
 class TestPersistence extends SessionPersistence {
   override readonly supportsRawArtifacts = false
@@ -53,6 +54,7 @@ interface TestRuntime {
   readonly messages: Map<SessionId, UserMessage[]>
   readonly handles: Map<SessionId, AgentHandle>
   readonly cancels: SessionId[]
+  readonly agentOptions: Map<SessionId, { readonly provider?: string; readonly model?: string }>
   completeTurns: boolean
   completedTurns: number
   omitSetupAgent: boolean
@@ -132,12 +134,14 @@ function factory(runtime: TestRuntime): AgentFactory {
         ...(options.meta?.agentPreset === undefined ? {} : { agentPreset: options.meta.agentPreset }),
       })
       runtime.headers.set(options.sessionId, header)
+      runtime.agentOptions.set(options.sessionId, options.agentOptions ?? {})
       runtime.messages.set(options.sessionId, [])
       return await publish(ownerCtx, header, options.setup)
     },
     async resume(ownerCtx, options) {
       const header = runtime.headers.get(options.resumeSessionId)
       if (header === undefined) throw new Error(`missing test Session "${options.resumeSessionId}"`)
+      runtime.agentOptions.set(options.resumeSessionId, options.agentOptions ?? {})
       return await publish(ownerCtx, header, options.setup)
     },
   }
@@ -157,11 +161,15 @@ async function setup() {
   await install(ctx, AgentRegistry)
   await install(ctx, TestPresets)
   await install(ctx, SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: '/data/dsh/tenants' })
+  await install(ctx, EnterpriseModelPolicies, {
+    policies: [{ id: 'default', provider: 'corp-gateway', model: 'corp-assistant', reasoningEffort: 'high' }],
+  })
   const runtime: TestRuntime = {
     headers: new Map(),
     messages: new Map(),
     handles: new Map(),
     cancels: [],
+    agentOptions: new Map(),
     completeTurns: false,
     completedTurns: 0,
     omitSetupAgent: false,
@@ -216,6 +224,7 @@ describe('enterprise conversation service', () => {
       agentPreset: 'standard',
       channelId: 'web',
     })
+    expect(runtime.agentOptions.get(conversation.sessionId)).toEqual({ provider: 'corp-gateway', model: 'corp-assistant' })
 
     const accepted = await ctx.enterpriseConversations.prompt(principal, conversation.sessionId, 'hello')
     expect(runtime.messages.get(conversation.sessionId)).toEqual([
@@ -256,6 +265,26 @@ describe('enterprise conversation service', () => {
       employeeAssistantId: broken.id,
       channelId: enterpriseChannelId('web'),
     })).rejects.toThrow(/preset "broken" is broken/)
+    await expect(ctx.enterpriseConversations.list(principal)).resolves.toEqual([])
+  })
+
+  it('rolls back ownership when the administrator model policy is unavailable', async () => {
+    const { ctx, runtime, principal } = await setup()
+    const unknownProfile = await ctx.enterpriseDirectory.createAssistantProfile({
+      displayName: 'Unknown Model Assistant',
+      agentPreset: 'standard',
+      modelPolicyId: modelPolicyId('not-configured'),
+    })
+    const assignment = await ctx.enterpriseDirectory.assignEmployeeAssistant({
+      employeeId: principal.employeeId,
+      profileId: unknownProfile.id,
+    })
+
+    await expect(ctx.enterpriseConversations.create(principal, {
+      employeeAssistantId: assignment.id,
+      channelId: enterpriseChannelId('web'),
+    })).rejects.toThrow(/model policy "not-configured" is not configured/)
+    expect(runtime.headers.size).toBe(0)
     await expect(ctx.enterpriseConversations.list(principal)).resolves.toEqual([])
   })
 

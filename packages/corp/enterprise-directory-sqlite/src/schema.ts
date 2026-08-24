@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 /** Current corporate-directory physical schema version. */
-export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 2
+export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 3
 /** Application id reserved for corporate-directory SQLite databases. */
 export const ENTERPRISE_DIRECTORY_APPLICATION_ID = 0x44534845
 
@@ -119,6 +119,30 @@ function initialize(db: DatabaseSync): void {
       created_at            INTEGER NOT NULL,
       updated_at            INTEGER NOT NULL,
       UNIQUE (employee_id, profile_id)
+    ) STRICT;
+    CREATE TABLE channel_account_owners (
+      channel_id         TEXT NOT NULL,
+      channel_account_id TEXT NOT NULL,
+      employee_id        TEXT NOT NULL REFERENCES employees(id),
+      created_at         INTEGER NOT NULL,
+      PRIMARY KEY (channel_id, channel_account_id)
+    ) STRICT;
+    CREATE TABLE employee_channel_accounts (
+      channel_id          TEXT NOT NULL,
+      employee_id         TEXT NOT NULL REFERENCES employees(id),
+      channel_account_id  TEXT NOT NULL,
+      credential_ref      TEXT NOT NULL UNIQUE,
+      state               TEXT NOT NULL CHECK (state IN ('pending', 'active')),
+      identity_provider_id TEXT,
+      identity_subject_id TEXT,
+      created_at           INTEGER NOT NULL,
+      updated_at           INTEGER NOT NULL,
+      PRIMARY KEY (channel_id, employee_id),
+      UNIQUE (channel_id, channel_account_id),
+      CHECK (
+        (state = 'pending' AND identity_provider_id IS NULL AND identity_subject_id IS NULL)
+        OR (state = 'active' AND identity_provider_id IS NOT NULL AND identity_subject_id IS NOT NULL)
+      )
     ) STRICT;
     CREATE TABLE session_ownership (
       session_id             TEXT PRIMARY KEY,

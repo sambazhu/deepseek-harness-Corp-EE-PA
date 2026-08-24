@@ -5,13 +5,14 @@
 
 import { randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentHandle, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import type AgentPresets from '@deepseek-ai/dsh-agent-presets'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import type { AssistantMessage, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-enterprise-model-policy'
 import type {
   AssistantProfileId,
   EmployeeAssistantId,
@@ -141,7 +142,7 @@ declare module '@deepseek-ai/cordis' {
  * produced by trusted identity resolution and rechecks durable ownership.
  */
 export class EnterpriseConversationService extends Service {
-  static inject = ['agentPresets', 'agents', 'enterpriseDirectory', 'sessionPersistence']
+  static inject = ['agentPresets', 'agents', 'enterpriseDirectory', 'enterpriseModelPolicies', 'sessionPersistence']
 
   private readonly handles = new Map<SessionId, AgentHandle>()
   private readonly channelResolutions = new Map<string, Promise<EnterpriseConversation>>()
@@ -188,18 +189,25 @@ export class EnterpriseConversationService extends Service {
       this.assertSessionComposition(live, ownership)
       return live
     }
+    const selection = this.ctx.enterpriseModelPolicies.resolve(ownership.modelPolicyId)
     const handle = await this.ctx.agents.resume({
       resumeSessionId: id,
+      agentOptions: { provider: selection.provider, model: selection.model },
       setup: async (agentCtx) => {
         const agent = agentCtx.agent
         /* v8 ignore next -- AgentFactory calls resume setup only after installing its unpublished Agent. */
         if (agent === undefined) throw new Error('enterprise conversation resume setup has no unpublished Agent')
         this.assertSessionComposition(agent, ownership)
+        this.installModelSelection(agentCtx, selection)
         await this.ctx.agentPresets.mount(agentCtx, ownership.agentPreset)
       },
     })
     this.handles.set(id, handle)
     return handle.agent
+  }
+
+  private installModelSelection(agentCtx: Context, selection: ModelSelection): void {
+    installModelSelection(agentCtx, { current: selection, assembled: undefined })
   }
 
   private assertSessionComposition(agent: Agent, ownership: SessionOwnershipRecord): void {
@@ -229,13 +237,16 @@ export class EnterpriseConversationService extends Service {
       channelId: input.channelId,
     })
     try {
+      const selection = this.ctx.enterpriseModelPolicies.resolve(reservation.ownership.modelPolicyId)
       const handle = await this.ctx.agents.create({
         sessionId,
+        agentOptions: { provider: selection.provider, model: selection.model },
         meta: {
           cwd: reservation.ownership.workspace,
           agentPreset: reservation.ownership.agentPreset,
         },
         setup: async (agentCtx) => {
+          this.installModelSelection(agentCtx, selection)
           await this.ctx.agentPresets.mount(agentCtx, reservation.ownership.agentPreset)
           return { commit: () => { reservation.commit() } }
         },
@@ -310,13 +321,16 @@ export class EnterpriseConversationService extends Service {
 
   private async publishChannelReservation(resolution: Extract<ChannelConversationResolution, { kind: 'reserved' }>): Promise<EnterpriseConversation> {
     try {
+      const selection = this.ctx.enterpriseModelPolicies.resolve(resolution.ownership.modelPolicyId)
       const handle = await this.ctx.agents.create({
         sessionId: resolution.binding.sessionId,
+        agentOptions: { provider: selection.provider, model: selection.model },
         meta: {
           cwd: resolution.ownership.workspace,
           agentPreset: resolution.ownership.agentPreset,
         },
         setup: async (agentCtx) => {
+          this.installModelSelection(agentCtx, selection)
           await this.ctx.agentPresets.mount(agentCtx, resolution.ownership.agentPreset)
           return { commit: () => { resolution.commit() } }
         },

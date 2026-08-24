@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MessageId } from '@deepseek-ai/dsh-llm'
 import {
@@ -84,6 +85,126 @@ describe('SQLite enterprise directory', () => {
     await expect(store.resolveOrProvisionPrincipal({ subject })).rejects.toMatchObject({ code: 'disabled' })
     await expect(store.resolveOrProvisionPrincipal({ subject: enterpriseIdentitySubject('ums', 'no-display-name') }))
       .resolves.toMatchObject({ roles: ['employee'] })
+  })
+
+  it('owns one channel account per employee and activates provider identity proof atomically', async () => {
+    const store = await directory()
+    const first = await store.createEmployee()
+    const second = await store.createEmployee()
+    const channelId = enterpriseChannelId('wecom')
+    const accountId = enterpriseChannelAccountId('bot-a')
+    const pending = await store.createEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_A'),
+    })
+    expect(pending).toMatchObject({ employeeId: first.id, channelAccountId: accountId, state: 'pending' })
+    expect(await store.getEmployeeChannelAccount(channelId, first.id)).toEqual(pending)
+    expect(await store.getChannelAccount(channelId, accountId)).toEqual(pending)
+    await expect(store.listEmployeeChannelAccounts(channelId)).resolves.toEqual([pending])
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: enterpriseChannelAccountId('bot-b'),
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_B'),
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: employeeId('00000000-0000-4000-8000-000000000099'),
+      channelId,
+      channelAccountId: enterpriseChannelAccountId('missing-employee-bot'),
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_MISSING'),
+    })).rejects.toMatchObject({ code: 'not-found' })
+    const disabled = await store.createEmployee()
+    await store.setEmployeeStatus(disabled.id, 'disabled')
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: disabled.id,
+      channelId,
+      channelAccountId: enterpriseChannelAccountId('disabled-employee-bot'),
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_DISABLED'),
+    })).rejects.toMatchObject({ code: 'disabled' })
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: second.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_C'),
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: second.id,
+      channelId: enterpriseChannelId('other-channel'),
+      channelAccountId: enterpriseChannelAccountId('other-bot'),
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_A'),
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toEqual(pending)
+    const secondPending = await store.createEmployeeChannelAccount({
+      employeeId: second.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_C'),
+    })
+    expect(secondPending).toMatchObject({ employeeId: second.id, state: 'pending' })
+    await store.removeEmployeeChannelAccount(channelId, second.id)
+    await store.createEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_A'),
+    })
+
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: second.id,
+      channelId,
+      channelAccountId: accountId,
+      subject: enterpriseIdentitySubject('wecom', '["bot-a","missing-account"]'),
+    })).rejects.toMatchObject({ code: 'not-found' })
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: enterpriseChannelAccountId('wrong-bot'),
+      subject: enterpriseIdentitySubject('wecom', '["bot-a","wrong-account"]'),
+    })).rejects.toMatchObject({ code: 'ownership-mismatch' })
+    const conflictingSubject = enterpriseIdentitySubject('wecom', '["bot-a","conflicting-user"]')
+    await store.bindIdentity({ employeeId: second.id, subject: conflictingSubject })
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      subject: conflictingSubject,
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    const subject = enterpriseIdentitySubject('wecom', '["bot-a","user-a"]')
+    const active = await store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      subject,
+    })
+    expect(active).toMatchObject({ state: 'active', subject })
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      subject,
+    })).resolves.toEqual(active)
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      subject: enterpriseIdentitySubject('wecom', '["bot-a","other-user"]'),
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.resolvePrincipal(subject)).resolves.toMatchObject({ employeeId: first.id })
+
+    await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toEqual(active)
+    await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toBeUndefined()
+    await expect(store.getEmployeeChannelAccount(channelId, first.id)).resolves.toBeUndefined()
+    await expect(store.getChannelAccount(channelId, enterpriseChannelAccountId('missing-bot'))).resolves.toBeUndefined()
+    await expect(store.createEmployeeChannelAccount({
+      employeeId: second.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_C'),
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('derives the canonical workspace and snapshots composition in ownership', async () => {
