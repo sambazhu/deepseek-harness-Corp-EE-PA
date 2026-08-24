@@ -8,13 +8,13 @@ Source: [`packages/corp`](../../packages/corp)
 
 ## Identity
 
-`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. Channel account, conversation, and inbound-message ids are bounded opaque values that never become internal employee ids. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter. The UMS provider uses the stable login response `data.id` as its subject; the WeCom adapter uses the bot-scoped JSON tuple `[botId, userid]`. Account names and display metadata never grant authority. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles.
+`EmployeeId`, `AssistantProfileId`, and `EmployeeAssistantId` are opaque UUID-backed identifiers. `EnterpriseChannelId` and `ModelPolicyId` are validated deployment-local symbolic identifiers. Channel account, conversation, inbound-message, and department ids are bounded opaque values that never become internal employee ids. `EnterpriseIdentitySubject` contains the exact configured provider and subject tuple supplied by a trusted adapter. The UMS provider uses the stable login response `data.id` as its subject; the WeCom adapter uses the bot-scoped JSON tuple `[botId, userid]`. Account names, employee labels, email, and department paths never grant authority. Directory resolution returns an immutable `EnterprisePrincipal` with directory-owned roles.
 
 ## Web authentication
 
-`ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the browser. A deployment selects gateway-derived or complete direct-node endpoints through configuration.
+`ctx.enterpriseAuth` separates enterprise authentication from the Web carrier. The UMS provider implements the documented password grant, personnel query, department-tree query, and logout calls, resolves its client secret through `ctx.credentials`, preserves provider error codes and messages, and never sends the UMS access token to the directory or browser. A deployment selects gateway-derived endpoints or complete direct-node authentication and profile endpoint pairs through configuration. Personnel selection requires its stable `id` to equal the authenticated login `data.id`; account text is only a query filter.
 
-`ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active, and the authentication-status endpoint reports an absent, expired, or revoked login as HTTP 401.
+`ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. A successful UMS profile query replaces that employee's non-authoritative directory snapshot only after the exact subject binding is verified. A profile-query failure does not block authentication or erase the last successful snapshot. Every guarded request rechecks that the directory principal remains active, and the authentication-status endpoint reports an absent, expired, or revoked login as HTTP 401.
 
 `ctx.enterpriseWebWorkbench` retains the standard Web UI as the employee workbench and resolves one authenticated employee API view for HTTP, Typert-interceptor, and WebSocket connections. That view exposes only Sessions, search results, workspaces, attachments, exports, and events owned by the current `employeeId`; Host files, settings, credentials, model configuration, and remote extension APIs not explicitly admitted are unavailable to employees.
 
@@ -22,13 +22,14 @@ An enterprise `settings.yaml` must not contain a `ui-onboarding` section because
 
 New Web conversations are created through `ctx.enterpriseConversations` with `channelId=web`, so they reuse the corporate profile, model policy, workspace, and resume checks. The Session list projects both Web and WeCom Sessions owned by the employee. A WeCom Session is history-readable in Web, while prompt, cancel, rename, fork, archive, and interaction-response operations are rejected server-side; the client read-only marker is presentation and never substitutes for Host authorization.
 
-`dsh-enterprise-web-shell` shows the employee name returned by the UMS login grant in the standard Web frame and links WeCom bot binding and logout. Department fields do not grant authority and are deferred to UMS directory synchronization for display.
+`dsh-enterprise-web-shell` shows the directory employee name and available hierarchy levels one and two in the standard Web frame, then links WeCom bot binding and logout. The browser receives the display name and department path but not employee email, UMS token, or provider credentials. The complete root-to-leaf path remains in the directory for later administrative views.
 
 ## Directory records
 
 | Record | Purpose |
 |---|---|
 | `EmployeeRecord` | Internal employee lifecycle and roles. |
+| `EmployeeProfileRecord` | Last successful non-authoritative employee and root-to-leaf department snapshot from an authenticated provider. |
 | `AssistantProfileRecord` | Administrator-owned preset and model-policy selection. |
 | `EmployeeAssistantRecord` | Employee assignment with canonical workspace and optional extension revision. |
 | `EmployeeChannelAccountRecord` | One employee-owned external account per channel, including credential reference and provider-verification state. |
@@ -78,12 +79,12 @@ Corporate authentication Service Definition consumed by trusted channels.
 /**
  * Authenticate one provider account with a password.
  * @param credentials - operation-local username and password.
- * @returns a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.
+ * @returns a provider grant whose provider credentials and access token remain internal.
  */
 abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>
 ```
 
-Source: [`packages/corp/enterprise-auth/src/index.ts:65`](../../packages/corp/enterprise-auth/src/index.ts)
+Source: [`packages/corp/enterprise-auth/src/index.ts:67`](../../packages/corp/enterprise-auth/src/index.ts)
 
 <a id="ctxenterpriseconversations--enterpriseconversationservice"></a>
 
@@ -200,6 +201,21 @@ abstract resolvePrincipal(subject: EnterpriseIdentitySubject): Promise<Enterpris
  * @returns the active principal after the durable transaction commits.
  */
 abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>
+
+/**
+ * Read one employee's persisted display profile.
+ * @param id - internal employee identity.
+ * @returns the profile, or `undefined` when the employee does not exist.
+ */
+abstract getEmployeeProfile(id: EmployeeId): Promise<EmployeeProfileRecord | undefined>
+
+/**
+ * Replace display metadata from an authenticated subject after verifying its binding.
+ * This operation never changes employee status, roles, assignments, or ownership.
+ * @param input - resolved employee, exact subject, and complete provider snapshot.
+ * @returns the persisted profile.
+ */
+abstract syncEmployeeProfile(input: SyncEmployeeProfileInput): Promise<EmployeeProfileRecord>
 
 /**
  * Create an administrator-owned assistant profile.
@@ -378,7 +394,7 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:416`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:438`](../../packages/corp/enterprise-directory/src/index.ts)
 
 <a id="ctxenterprisemodelpolicies--enterprisemodelpolicies"></a>
 
@@ -417,14 +433,14 @@ In-memory Web login sessions backed by UMS grants and directory principals.
 async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
 
 /**
- * Resolve one browser login and its provider-supplied display label.
+ * Resolve one browser login and its persisted employee profile.
  * @param cookieHeader - raw Cookie header from the request.
- * @returns the active principal and optional display label, or `undefined` when unauthenticated.
+ * @returns the active principal and persisted profile, or `undefined` when unauthenticated.
  */
 async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined>
 ```
 
-Source: [`packages/corp/enterprise-web-auth/src/index.ts:123`](../../packages/corp/enterprise-web-auth/src/index.ts)
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:127`](../../packages/corp/enterprise-web-auth/src/index.ts)
 
 <a id="ctxenterprisewebworkbench--enterprisewebworkbenchservice"></a>
 

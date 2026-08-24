@@ -18,6 +18,7 @@ import type {
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
   EnterpriseInboundMessageId,
+  EnterpriseEmployeeProfile,
   EnterprisePrincipal,
   EnterpriseRole,
   IdentitySubjectId,
@@ -34,6 +35,7 @@ export type {
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
   EnterpriseInboundMessageId,
+  EnterpriseEmployeeProfile,
   EnterprisePrincipal,
   EnterpriseRole,
   IdentitySubjectId,
@@ -60,6 +62,16 @@ export interface EmployeeRecord {
   readonly createdAt: number
   /** Last administrative update time in Unix epoch milliseconds. */
   readonly updatedAt: number
+}
+
+/** Persisted non-authoritative profile for one employee. */
+export interface EmployeeProfileRecord extends EnterpriseEmployeeProfile {
+  /** Employee whose profile is described. */
+  readonly employeeId: EmployeeId
+  /** Identity provider that supplied the last complete organization snapshot. */
+  readonly sourceProviderId?: EnterpriseIdentitySubject['providerId']
+  /** Last successful complete organization synchronization time. */
+  readonly syncedAt?: number
 }
 
 /** Administrator-owned assistant composition shared across employee channels. */
@@ -166,6 +178,16 @@ export interface ResolveOrProvisionPrincipalInput {
   readonly subject: EnterpriseIdentitySubject
   /** Non-authoritative employee label used only for a newly provisioned record. */
   readonly displayName?: string
+}
+
+/** Input for persisting one authenticated provider's complete employee profile snapshot. */
+export interface SyncEmployeeProfileInput {
+  /** Employee resolved from the authenticated subject. */
+  readonly employeeId: EmployeeId
+  /** Exact authenticated subject whose binding authorizes this profile update. */
+  readonly subject: EnterpriseIdentitySubject
+  /** Non-authoritative provider profile; it never changes roles or ownership. */
+  readonly profile: EnterpriseEmployeeProfile
 }
 
 /** Input for creating an administrator-owned assistant profile. */
@@ -454,6 +476,21 @@ export abstract class EnterpriseDirectory extends Service {
    * @returns the active principal after the durable transaction commits.
    */
   abstract resolveOrProvisionPrincipal(input: ResolveOrProvisionPrincipalInput): Promise<EnterprisePrincipal>
+
+  /**
+   * Read one employee's persisted display profile.
+   * @param id - internal employee identity.
+   * @returns the profile, or `undefined` when the employee does not exist.
+   */
+  abstract getEmployeeProfile(id: EmployeeId): Promise<EmployeeProfileRecord | undefined>
+
+  /**
+   * Replace display metadata from an authenticated subject after verifying its binding.
+   * This operation never changes employee status, roles, assignments, or ownership.
+   * @param input - resolved employee, exact subject, and complete provider snapshot.
+   * @returns the persisted profile.
+   */
+  abstract syncEmployeeProfile(input: SyncEmployeeProfileInput): Promise<EmployeeProfileRecord>
 
   /**
    * Create an administrator-owned assistant profile.

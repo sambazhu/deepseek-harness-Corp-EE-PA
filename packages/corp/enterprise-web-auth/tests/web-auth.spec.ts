@@ -9,7 +9,7 @@ import EnterpriseAuthenticationProvider, {
 } from '@deepseek-ai/dsh-enterprise-auth'
 import { EnterpriseDirectoryError } from '@deepseek-ai/dsh-enterprise-directory'
 import SqliteEnterpriseDirectory from '@deepseek-ai/dsh-enterprise-directory-sqlite'
-import { enterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
+import { enterpriseDepartmentId, enterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
 import EnterpriseWebSessionService, { type Config } from '@deepseek-ai/dsh-enterprise-web-auth'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 
@@ -32,6 +32,18 @@ class FakeEnterpriseAuth extends EnterpriseAuthenticationProvider {
       subject: enterpriseIdentitySubject('ums', '1382279592932413440'),
       account: credentials.username,
       ...(credentials.password === 'no-display' ? {} : { displayName: 'Employee U' }),
+      ...(credentials.password !== 'profile' ? {} : {
+        profile: {
+          displayName: 'Employee Profile',
+          email: 'employee@example.test',
+          departmentId: enterpriseDepartmentId('dept-secondary'),
+          departmentName: 'Technology',
+          departmentPath: [
+            { id: enterpriseDepartmentId('dept-primary'), name: 'Head Office', level: 1 },
+            { id: enterpriseDepartmentId('dept-secondary'), name: 'Technology', level: 2 },
+          ],
+        },
+      }),
       expiresAt,
       logout: async () => {
         this.logoutCount += 1
@@ -136,9 +148,15 @@ describe('enterprise Web authentication', () => {
     const firstCookie = firstLogin.headers.get('set-cookie')?.split(';', 1)[0]
     expect(firstCookie).toMatch(/^dsh_corp_session=/u)
     const firstSession = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: firstCookie! } })
-    const first = await firstSession.json() as { authenticated: boolean; employeeId: string; displayName?: string }
+    const first = await firstSession.json() as {
+      authenticated: boolean
+      employeeId: string
+      displayName?: string
+      departmentPath: unknown[]
+    }
     expect(first.authenticated).toBe(true)
     expect(first.displayName).toBe('Employee U')
+    expect(first.departmentPath).toEqual([])
     const activePage = await fetch(`${baseURL}/corp/login`, { redirect: 'manual', headers: { cookie: firstCookie! } })
     expect(activePage.status).toBe(303)
     expect(activePage.headers.get('location')).toBe('/')
@@ -174,6 +192,50 @@ describe('enterprise Web authentication', () => {
       method: 'POST',
       headers: { cookie: 'dsh_corp_session=missing' },
     })).status).toBe(200)
+  })
+
+  it('persists a complete provider profile and retains it when a later grant has no enrichment', async () => {
+    const { ctx, baseURL } = await application()
+    const login = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'profile'))
+    const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
+    const response = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: cookie! } })
+    const session = await response.json() as {
+      employeeId: Parameters<typeof ctx.enterpriseDirectory.getEmployeeProfile>[0]
+      displayName?: string
+      departmentPath: unknown[]
+    }
+    await expect(ctx.enterpriseDirectory.getEmployeeProfile(session.employeeId)).resolves.toMatchObject({
+      displayName: 'Employee Profile',
+      email: 'employee@example.test',
+      departmentName: 'Technology',
+      sourceProviderId: 'ums',
+    })
+    expect(session).toMatchObject({
+      displayName: 'Employee Profile',
+      departmentPath: [
+        { id: 'dept-primary', name: 'Head Office', level: 1 },
+        { id: 'dept-secondary', name: 'Technology', level: 2 },
+      ],
+    })
+
+    const later = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const laterCookie = later.headers.get('set-cookie')?.split(';', 1)[0]
+    await expect(fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: laterCookie! } })
+      .then(next => next.json())).resolves.toMatchObject({
+      displayName: 'Employee Profile',
+      departmentPath: [
+        { id: 'dept-primary', name: 'Head Office', level: 1 },
+        { id: 'dept-secondary', name: 'Technology', level: 2 },
+      ],
+    })
+  })
+
+  it('rejects an authenticated cookie when its directory record disappears', async () => {
+    const { ctx, baseURL } = await application()
+    const login = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
+    vi.spyOn(ctx.enterpriseDirectory, 'getEmployeeProfile').mockResolvedValueOnce(undefined)
+    await expect(ctx.enterpriseWebSessions.describe(cookie)).rejects.toMatchObject({ code: 'invalid-state' })
   })
 
   it('renders the original UMS code and message without echoing credentials', async () => {
@@ -246,7 +308,7 @@ describe('enterprise Web authentication', () => {
     expect(noDisplayLogin.status).toBe(303)
     const noDisplayCookie = noDisplayLogin.headers.get('set-cookie')?.split(';', 1)[0]
     await expect(fetch(`${defaultApp.baseURL}/corp/auth/session`, { headers: { cookie: noDisplayCookie! } })
-      .then(response => response.json())).resolves.not.toHaveProperty('displayName')
+      .then(response => response.json())).resolves.toMatchObject({ displayName: 'Employee U', departmentPath: [] })
 
     const strict = await application({ provisionUnknownEmployees: false, sessionMaxAgeSeconds: 600, secureCookie: false })
     const employee = await strict.ctx.enterpriseDirectory.createEmployee()
@@ -254,7 +316,15 @@ describe('enterprise Web authentication', () => {
       employeeId: employee.id,
       subject: enterpriseIdentitySubject('ums', '1382279592932413440'),
     })
-    expect((await fetch(`${strict.baseURL}/corp/auth/login`, form('employee-u', 'no-display'))).status).toBe(303)
+    const strictDisplayLogin = await fetch(`${strict.baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const strictDisplayCookie = strictDisplayLogin.headers.get('set-cookie')?.split(';', 1)[0]
+    await expect(fetch(`${strict.baseURL}/corp/auth/session`, { headers: { cookie: strictDisplayCookie! } })
+      .then(response => response.json())).resolves.toMatchObject({ displayName: 'Employee U', departmentPath: [] })
+    const strictNoDisplayLogin = await fetch(`${strict.baseURL}/corp/auth/login`, form('employee-u', 'no-display'))
+    expect(strictNoDisplayLogin.status).toBe(303)
+    const strictNoDisplayCookie = strictNoDisplayLogin.headers.get('set-cookie')?.split(';', 1)[0]
+    await expect(fetch(`${strict.baseURL}/corp/auth/session`, { headers: { cookie: strictNoDisplayCookie! } })
+      .then(response => response.json())).resolves.not.toHaveProperty('displayName')
 
     const unbound = await application({ provisionUnknownEmployees: false, sessionMaxAgeSeconds: 600, secureCookie: false })
     const unboundLogin = await fetch(`${unbound.baseURL}/corp/auth/login`, form('employee-u', 'good'))

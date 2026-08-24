@@ -2,7 +2,9 @@
 
 English | [中文](README.zh.md)
 
-Service Definition for `ctx.enterpriseDirectory`. It owns employee lifecycle, external identity bindings, administrator profiles, employee-assistant assignments, employee-owned external channel accounts, canonical workspaces, authoritative Session ownership, channel conversation bindings, and inbound delivery receipts.
+Service Definition for `ctx.enterpriseDirectory`. It owns employee lifecycle, non-authoritative employee profiles, external identity bindings, administrator profiles, employee-assistant assignments, employee-owned external channel accounts, canonical workspaces, authoritative Session ownership, channel conversation bindings, and inbound delivery receipts.
+
+`syncEmployeeProfile()` verifies that the authenticated subject belongs to the target employee before replacing display metadata; it never changes status, roles, assignments, workspaces, or Session ownership. `getEmployeeProfile()` returns the persisted display name, email, leaf department, root-to-leaf department path, source provider, and synchronization time.
 
 Agent creation reserves ownership before unpublished setup. The returned capability commits synchronously at the Agent publication point or removes the exact reservation during rollback. Resume, prompt, list, cancel, inspect, export, and later attachment operations must resolve active ownership before touching Session data.
 

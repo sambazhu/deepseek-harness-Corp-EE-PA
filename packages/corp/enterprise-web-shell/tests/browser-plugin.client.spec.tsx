@@ -12,6 +12,10 @@ afterEach(() => {
 
 const t = (key: string, params?: Record<string, unknown>): string => {
   if (key === 'greeting') return `${String(params?.name)} 员工，欢迎您`
+  if (key === 'greetingPrimary') return `${String(params?.name)} 员工，${String(params?.primary)} 一级部门，欢迎您`
+  if (key === 'greetingPrimarySecondary') {
+    return `${String(params?.name)} 员工，${String(params?.primary)} 一级部门，${String(params?.secondary)} 二级部门，欢迎您`
+  }
   if (key === 'wecom') return '企微机器人'
   return '退出'
 }
@@ -38,8 +42,20 @@ describe('enterprise Web shell browser half', () => {
     }
     apply(ctx as never)
     expect(registerLocale).toHaveBeenCalledWith('enterprise.web', {
-      zh: { greeting: '{name} 员工，欢迎您', wecom: '企微机器人', logout: '退出' },
-      en: { greeting: 'Welcome, {name}', wecom: 'WeCom bot', logout: 'Sign out' },
+      zh: {
+        greeting: '{name} 员工，欢迎您',
+        greetingPrimary: '{name} 员工，{primary} 一级部门，欢迎您',
+        greetingPrimarySecondary: '{name} 员工，{primary} 一级部门，{secondary} 二级部门，欢迎您',
+        wecom: '企微机器人',
+        logout: '退出',
+      },
+      en: {
+        greeting: 'Welcome, {name}',
+        greetingPrimary: 'Welcome, {name} — {primary}',
+        greetingPrimarySecondary: 'Welcome, {name} — {primary} / {secondary}',
+        wecom: 'WeCom bot',
+        logout: 'Sign out',
+      },
     })
     expect(registerSlot).toHaveBeenCalledWith({
       name: 'shell.overlay', id: 'enterprise-identity', order: 100, locale: 'enterprise.web',
@@ -52,10 +68,14 @@ describe('enterprise Web shell browser half', () => {
       employeeId: 'employee-id',
       displayName: '朱春霖',
       roles: ['employee'],
+      departmentPath: [
+        { id: 'primary', name: '五矿证券', level: 1 },
+        { id: 'secondary', name: '信息技术部', level: 2 },
+      ],
     }), { status: 200, headers: { 'content-type': 'application/json' } }))
     vi.stubGlobal('fetch', fetch)
     const view = render(<EnterpriseIdentityBanner t={t as never} />)
-    await waitFor(() => { expect(view.getByText('朱春霖 员工，欢迎您')).toBeDefined() })
+    await waitFor(() => { expect(view.getByText('朱春霖 员工，五矿证券 一级部门，信息技术部 二级部门，欢迎您')).toBeDefined() })
     expect(view.getByRole('link', { name: '企微机器人' }).getAttribute('href')).toBe('/corp/wecom')
     const button = view.getByRole('button', { name: '退出' })
     expect(button.closest('form')?.getAttribute('action')).toBe('/corp/auth/logout')
@@ -65,9 +85,16 @@ describe('enterprise Web shell browser half', () => {
 
   it('falls back to employeeId and renders nothing for invalid, failed, or unauthenticated responses', async () => {
     const fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 'employee-id' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 'employee-id', departmentPath: [] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 7 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 'employee-id', displayName: 7 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 'employee-id' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true, employeeId: 'employee-id', departmentPath: [null] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        authenticated: true,
+        employeeId: 'employee-id',
+        departmentPath: [{ id: 'department', name: 'Department', level: 0 }],
+      }), { status: 200 }))
       .mockResolvedValueOnce(new Response('null', { status: 200 }))
       .mockResolvedValueOnce(new Response('', { status: 401 }))
       .mockRejectedValueOnce(new Error('offline'))
@@ -76,12 +103,23 @@ describe('enterprise Web shell browser half', () => {
     const first = render(<EnterpriseIdentityBanner t={t as never} />)
     await waitFor(() => { expect(first.getByText('employee-id 员工，欢迎您')).toBeDefined() })
     first.unmount()
-    for (let index = 0; index < 5; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       const view = render(<EnterpriseIdentityBanner t={t as never} />)
       await waitFor(() => { expect(fetch).toHaveBeenCalledTimes(index + 2) })
       expect(view.container.textContent).toBe('')
       view.unmount()
     }
+  })
+
+  it('renders a primary-only department without inventing a secondary label', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      authenticated: true,
+      employeeId: 'employee-id',
+      displayName: 'Employee U',
+      departmentPath: [{ id: 'primary', name: 'Head Office', level: 1 }],
+    }), { status: 200 })))
+    const view = render(<EnterpriseIdentityBanner t={t as never} />)
+    await waitFor(() => { expect(view.getByText('Employee U 员工，Head Office 一级部门，欢迎您')).toBeDefined() })
   })
 
   it('does not publish a response that settles after unmount', async () => {

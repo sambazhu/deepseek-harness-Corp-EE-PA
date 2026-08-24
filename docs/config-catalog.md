@@ -642,6 +642,10 @@ export interface Config {
   tokenEndpoint?: string
   /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
   logoutEndpoint?: string
+  /** Complete UMS personnel-query URL; configure together with `departmentTreeEndpoint`. */
+  userEndpoint?: string
+  /** Complete UMS root department-tree URL; configure together with `userEndpoint`. */
+  departmentTreeEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
   /** UMS application client id. */
@@ -650,10 +654,12 @@ export interface Config {
   clientSecretRef?: string
   /** Complete UMS request deadline in milliseconds. */
   timeoutMs?: number
+  /** Maximum personnel records requested while resolving the authenticated stable id. */
+  profilePageSize?: number
 }
 ```
 
-Source: [`packages/corp/enterprise-auth-ums/src/index.ts:15`](../packages/corp/enterprise-auth-ums/src/index.ts)
+Source: [`packages/corp/enterprise-auth-ums/src/index.ts:21`](../packages/corp/enterprise-auth-ums/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-directory-sqlite"></a>
 
@@ -674,7 +680,7 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:61`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:65`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-model-policy"></a>
 
@@ -720,7 +726,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/corp/enterprise-web-auth/src/index.ts:24`](../packages/corp/enterprise-web-auth/src/index.ts)
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:28`](../packages/corp/enterprise-web-auth/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-web-workbench"></a>
 

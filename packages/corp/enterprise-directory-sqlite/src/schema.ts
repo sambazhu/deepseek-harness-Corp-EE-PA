@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 /** Current corporate-directory physical schema version. */
-export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 3
+export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 4
 /** Application id reserved for corporate-directory SQLite databases. */
 export const ENTERPRISE_DIRECTORY_APPLICATION_ID = 0x44534845
 
@@ -99,6 +99,17 @@ function initialize(db: DatabaseSync): void {
       employee_id TEXT NOT NULL REFERENCES employees(id),
       created_at  INTEGER NOT NULL,
       PRIMARY KEY (provider_id, subject_id)
+    ) STRICT;
+    CREATE TABLE employee_profiles (
+      employee_id          TEXT PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+      display_name         TEXT,
+      email                TEXT,
+      department_id        TEXT,
+      department_name      TEXT,
+      department_path_json TEXT NOT NULL CHECK (json_valid(department_path_json) AND json_type(department_path_json) = 'array'),
+      source_provider_id   TEXT NOT NULL,
+      synced_at            INTEGER NOT NULL,
+      CHECK ((department_id IS NULL) = (department_name IS NULL))
     ) STRICT;
     CREATE TABLE assistant_profiles (
       id              TEXT PRIMARY KEY,

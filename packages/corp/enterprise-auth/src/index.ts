@@ -5,7 +5,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { EnterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
+import type { EnterpriseEmployeeProfile, EnterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
 
 /** Password authentication input accepted from a trusted channel transport. */
 export interface EnterprisePasswordCredentials {
@@ -23,6 +23,8 @@ export interface EnterpriseAuthenticationGrant {
   readonly account?: string
   /** Non-authoritative employee display name. */
   readonly displayName?: string
+  /** Optional non-authoritative employee profile resolved during authentication. */
+  readonly profile?: EnterpriseEmployeeProfile
   /** Absolute Unix epoch milliseconds after which the grant is invalid. */
   readonly expiresAt: number
   /** End the provider login represented by this grant. */
@@ -70,7 +72,7 @@ export abstract class EnterpriseAuthenticationProvider extends Service {
   /**
    * Authenticate one provider account with a password.
    * @param credentials - operation-local username and password.
-   * @returns a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.
+   * @returns a provider grant whose provider credentials and access token remain internal.
    */
   abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>
 }

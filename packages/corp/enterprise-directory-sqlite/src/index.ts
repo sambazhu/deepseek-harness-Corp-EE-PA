@@ -13,12 +13,14 @@ import {
   employeeAssistantId,
   employeeExtensionRevisionId,
   employeeId,
+  enterpriseDepartmentId,
   enterpriseChannelAccountId,
   enterpriseChannelConversationId,
   enterpriseChannelId,
   enterpriseIdentitySubject,
   enterpriseInboundMessageId,
   identitySubjectId,
+  identityProviderId,
   modelPolicyId,
   type EnterprisePrincipal,
   type EnterpriseRole,
@@ -41,6 +43,7 @@ import EnterpriseDirectory, {
   type EmployeeChannelAccountRecord,
   type EmployeeChannelAccountState,
   type EmployeeRecord,
+  type EmployeeProfileRecord,
   type EnterpriseRecordStatus,
   type FailInboundReceiptInput,
   type InboundReceiptKey,
@@ -52,6 +55,7 @@ import EnterpriseDirectory, {
   type RouteInboundReceiptInput,
   type SessionOwnershipRecord,
   type SessionOwnershipReservation,
+  type SyncEmployeeProfileInput,
 } from '@deepseek-ai/dsh-enterprise-directory'
 import { openDirectoryDatabase, type JournalMode } from './schema.ts'
 
@@ -87,6 +91,16 @@ interface EmployeeRow {
   readonly roles_json: string
   readonly created_at: number
   readonly updated_at: number
+}
+
+interface EmployeeProfileRow extends EmployeeRow {
+  readonly profile_display_name: string | null
+  readonly profile_email: string | null
+  readonly profile_department_id: string | null
+  readonly profile_department_name: string | null
+  readonly profile_department_path_json: string | null
+  readonly profile_source_provider_id: string | null
+  readonly profile_synced_at: number | null
 }
 
 interface ProfileRow {
@@ -174,6 +188,8 @@ interface InboundReceiptRow {
 }
 
 const DISPLAY_NAME_MAX_LENGTH = 200
+const EMAIL_MAX_LENGTH = 320
+const DEPARTMENT_PATH_MAX_LENGTH = 32
 const PRESET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u
 
 /**
@@ -227,6 +243,62 @@ function employeeRecord(row: EmployeeRow): EmployeeRecord {
     roles: Object.freeze(normalized),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  })
+}
+
+function optionalProfileText(value: string | undefined, field: string, maxLength: number): string | undefined {
+  if (value === undefined) return undefined
+  if (value.length === 0 || value.length > maxLength || value.trim() !== value) {
+    throw new TypeError(`${field} must be trimmed, non-empty, and at most ${String(maxLength)} characters`)
+  }
+  return value
+}
+
+function profileSnapshot(input: SyncEmployeeProfileInput['profile']): SyncEmployeeProfileInput['profile'] {
+  const displayName = optionalProfileText(input.displayName, 'employee profile displayName', DISPLAY_NAME_MAX_LENGTH)
+  const email = optionalProfileText(input.email, 'employee profile email', EMAIL_MAX_LENGTH)
+  const departmentName = optionalProfileText(input.departmentName, 'employee profile departmentName', DISPLAY_NAME_MAX_LENGTH)
+  if ((input.departmentId === undefined) !== (departmentName === undefined)) {
+    throw new TypeError('employee profile departmentId and departmentName must be configured together')
+  }
+  if (input.departmentPath.length > DEPARTMENT_PATH_MAX_LENGTH) {
+    throw new TypeError(`employee profile departmentPath must contain at most ${String(DEPARTMENT_PATH_MAX_LENGTH)} departments`)
+  }
+  const departmentPath = Object.freeze(input.departmentPath.map((department) => {
+    const name = validateDisplayName(department.name, 'employee profile department name')
+    if (!Number.isInteger(department.level) || department.level <= 0) {
+      throw new TypeError('employee profile department level must be a positive integer')
+    }
+    return Object.freeze({ id: enterpriseDepartmentId(department.id), name, level: department.level })
+  }))
+  return Object.freeze({
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(email === undefined ? {} : { email }),
+    ...(input.departmentId === undefined ? {} : { departmentId: enterpriseDepartmentId(input.departmentId) }),
+    ...(departmentName === undefined ? {} : { departmentName }),
+    departmentPath,
+  })
+}
+
+function employeeProfileRecord(row: EmployeeProfileRow): EmployeeProfileRecord {
+  const parsed = row.profile_department_path_json === null
+    ? []
+    : JSON.parse(row.profile_department_path_json) as unknown
+  /* v8 ignore next -- the owned STRICT table admits only JSON arrays. */
+  if (!Array.isArray(parsed)) throw new Error(`employee "${row.id}" has an invalid durable department path`)
+  const displayName = row.profile_display_name ?? row.display_name
+  const profile = profileSnapshot({
+    ...(displayName === null ? {} : { displayName }),
+    ...(row.profile_email === null ? {} : { email: row.profile_email }),
+    ...(row.profile_department_id === null ? {} : { departmentId: enterpriseDepartmentId(row.profile_department_id) }),
+    ...(row.profile_department_name === null ? {} : { departmentName: row.profile_department_name }),
+    departmentPath: parsed as SyncEmployeeProfileInput['profile']['departmentPath'],
+  })
+  return Object.freeze({
+    employeeId: employeeId(row.id),
+    ...profile,
+    ...(row.profile_source_provider_id === null ? {} : { sourceProviderId: identityProviderId(row.profile_source_provider_id) }),
+    ...(row.profile_synced_at === null ? {} : { syncedAt: row.profile_synced_at }),
   })
 }
 
@@ -505,6 +577,65 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
         roles: Object.freeze(roles),
       })
     })
+  }
+
+  override async getEmployeeProfile(id: ReturnType<typeof employeeId>): Promise<EmployeeProfileRecord | undefined> {
+    await this.operationBoundary()
+    const row = one<EmployeeProfileRow>(this.database().prepare(`
+      SELECT e.*,
+             p.display_name AS profile_display_name,
+             p.email AS profile_email,
+             p.department_id AS profile_department_id,
+             p.department_name AS profile_department_name,
+             p.department_path_json AS profile_department_path_json,
+             p.source_provider_id AS profile_source_provider_id,
+             p.synced_at AS profile_synced_at
+      FROM employees e
+      LEFT JOIN employee_profiles p ON p.employee_id = e.id
+      WHERE e.id = ?
+    `), id)
+    return row === undefined ? undefined : employeeProfileRecord(row)
+  }
+
+  override async syncEmployeeProfile(input: SyncEmployeeProfileInput): Promise<EmployeeProfileRecord> {
+    await this.operationBoundary()
+    const profile = profileSnapshot(input.profile)
+    const now = Date.now()
+    this.transaction((db) => {
+      const employee = one<EmployeeRow>(db.prepare('SELECT * FROM employees WHERE id = ?'), input.employeeId)
+      if (employee === undefined) throw new EnterpriseDirectoryError('not-found', `employee "${input.employeeId}" was not found`)
+      if (employee.status !== 'active') throw new EnterpriseDirectoryError('disabled', `employee "${input.employeeId}" is disabled`)
+      const binding = one<{ employee_id: string }>(db.prepare(
+        'SELECT employee_id FROM identity_bindings WHERE provider_id = ? AND subject_id = ?',
+      ), input.subject.providerId, input.subject.subjectId)
+      if (binding?.employee_id !== input.employeeId) {
+        throw new EnterpriseDirectoryError('ownership-mismatch', 'employee profile subject does not belong to the employee')
+      }
+      db.prepare(`
+        INSERT INTO employee_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(employee_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          email = excluded.email,
+          department_id = excluded.department_id,
+          department_name = excluded.department_name,
+          department_path_json = excluded.department_path_json,
+          source_provider_id = excluded.source_provider_id,
+          synced_at = excluded.synced_at
+      `).run(
+        input.employeeId,
+        profile.displayName ?? null,
+        profile.email ?? null,
+        profile.departmentId ?? null,
+        profile.departmentName ?? null,
+        JSON.stringify(profile.departmentPath),
+        input.subject.providerId,
+        now,
+      )
+    })
+    const persisted = await this.getEmployeeProfile(input.employeeId)
+    /* v8 ignore next -- the transaction just verified and updated this employee without a delete trigger. */
+    if (persisted === undefined) throw new EnterpriseDirectoryError('invalid-state', `employee "${input.employeeId}" disappeared after profile synchronization`)
+    return persisted
   }
 
   override async createAssistantProfile(input: CreateAssistantProfileInput): Promise<AssistantProfileRecord> {

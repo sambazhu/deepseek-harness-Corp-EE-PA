@@ -8,7 +8,13 @@ import EnterpriseAuthenticationProvider, {
   type EnterpriseAuthenticationGrant,
   type EnterprisePasswordCredentials,
 } from '@deepseek-ai/dsh-enterprise-auth'
-import { enterpriseIdentitySubject, type IdentityProviderId } from '@deepseek-ai/dsh-enterprise-identity'
+import {
+  enterpriseDepartmentId,
+  enterpriseIdentitySubject,
+  type EnterpriseDepartment,
+  type EnterpriseEmployeeProfile,
+  type IdentityProviderId,
+} from '@deepseek-ai/dsh-enterprise-identity'
 import { z as wire } from 'zod'
 
 /** UMS provider configuration. */
@@ -19,6 +25,10 @@ export interface Config {
   tokenEndpoint?: string
   /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
   logoutEndpoint?: string
+  /** Complete UMS personnel-query URL; configure together with `departmentTreeEndpoint`. */
+  userEndpoint?: string
+  /** Complete UMS root department-tree URL; configure together with `userEndpoint`. */
+  departmentTreeEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
   /** UMS application client id. */
@@ -27,6 +37,8 @@ export interface Config {
   clientSecretRef?: string
   /** Complete UMS request deadline in milliseconds. */
   timeoutMs?: number
+  /** Maximum personnel records requested while resolving the authenticated stable id. */
+  profilePageSize?: number
 }
 
 /** Schemastery validator for {@link Config}. */
@@ -34,11 +46,20 @@ export const Config: z<Config> = z.object({
   baseURL: z.string(),
   tokenEndpoint: z.string(),
   logoutEndpoint: z.string(),
+  userEndpoint: z.string(),
+  departmentTreeEndpoint: z.string(),
   providerId: z.string().default('ums'),
   clientId: z.string().required(),
   clientSecretRef: z.string().default('UMS_CLIENT_SECRET'),
   timeoutMs: z.natural().min(1).default(10_000),
+  profilePageSize: z.natural().min(1).max(1_000).default(100),
 })
+
+interface ProfileSpec {
+  readonly userURL: string
+  readonly departmentTreeURL: string
+  readonly pageSize: number
+}
 
 interface ResolvedSpec {
   readonly tokenURL: string
@@ -47,6 +68,7 @@ interface ResolvedSpec {
   readonly clientId: string
   readonly clientSecretRef: CredentialRef
   readonly timeoutMs: number
+  readonly profile?: ProfileSpec
 }
 
 const envelopeSchema = wire.object({
@@ -63,7 +85,37 @@ const loginDataSchema = wire.object({
   name: wire.string().optional().nullable(),
 })
 
-function parseHttpURL(value: string, field: 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint'): URL {
+const userRecordSchema = wire.object({
+  id: wire.string().trim().min(1).max(512),
+  name: wire.string().trim().min(1).max(200).optional().nullable(),
+  email: wire.string().trim().min(1).max(320).optional().nullable(),
+  deptId: wire.string().trim().min(1).max(512).optional().nullable(),
+  deptName: wire.string().trim().min(1).max(200).optional().nullable(),
+})
+
+const userPageSchema = wire.object({
+  records: wire.array(userRecordSchema),
+})
+
+interface DepartmentData {
+  readonly id: string
+  readonly name: string
+  readonly deptLevel: number
+  readonly children: readonly DepartmentData[]
+}
+
+const departmentSchema: wire.ZodType<DepartmentData> = wire.lazy(() => wire.object({
+  id: wire.string().trim().min(1).max(512),
+  name: wire.string().trim().min(1).max(200),
+  deptLevel: wire.number().int().positive(),
+  children: wire.array(departmentSchema).default([]),
+}))
+
+const departmentTreeSchema = wire.array(departmentSchema)
+
+type URLField = 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint' | 'userEndpoint' | 'departmentTreeEndpoint'
+
+function parseHttpURL(value: string, field: URLField): URL {
   if (/[\r\n\u2028\u2029]/u.test(value)) {
     throw new TypeError(`UMS ${field} must be a single-line absolute URL`)
   }
@@ -95,8 +147,17 @@ function resolveSpec(config: Config): ResolvedSpec {
   const logoutURL = config.logoutEndpoint === undefined
     ? undefined
     : parseHttpURL(config.logoutEndpoint, 'logoutEndpoint').href
+  const userURL = config.userEndpoint === undefined
+    ? undefined
+    : parseHttpURL(config.userEndpoint, 'userEndpoint').href
+  const departmentTreeURL = config.departmentTreeEndpoint === undefined
+    ? undefined
+    : parseHttpURL(config.departmentTreeEndpoint, 'departmentTreeEndpoint').href
   if ((tokenURL === undefined) !== (logoutURL === undefined)) {
     throw new TypeError('UMS tokenEndpoint and logoutEndpoint must be configured together')
+  }
+  if ((userURL === undefined) !== (departmentTreeURL === undefined)) {
+    throw new TypeError('UMS userEndpoint and departmentTreeEndpoint must be configured together')
   }
   let resolvedTokenURL: string
   let resolvedLogoutURL: string
@@ -110,6 +171,15 @@ function resolveSpec(config: Config): ResolvedSpec {
     throw new TypeError('UMS configuration requires baseURL or both tokenEndpoint and logoutEndpoint')
   }
   const provider = enterpriseIdentitySubject(config.providerId ?? 'ums', 'validation').providerId
+  const profile = userURL !== undefined && departmentTreeURL !== undefined
+    ? Object.freeze({ userURL, departmentTreeURL, pageSize: config.profilePageSize ?? 100 })
+    : baseURL === undefined
+      ? undefined
+      : Object.freeze({
+        userURL: derivedEndpoint(baseURL, '/ums-service/sys/user/v1/page'),
+        departmentTreeURL: derivedEndpoint(baseURL, '/ums-service/sys/dept/v1/list/tree/0'),
+        pageSize: config.profilePageSize ?? 100,
+      })
   return Object.freeze({
     tokenURL: resolvedTokenURL,
     logoutURL: resolvedLogoutURL,
@@ -117,6 +187,7 @@ function resolveSpec(config: Config): ResolvedSpec {
     clientId: config.clientId,
     clientSecretRef: credentialRef(config.clientSecretRef ?? 'UMS_CLIENT_SECRET'),
     timeoutMs: config.timeoutMs ?? 10_000,
+    ...(profile === undefined ? {} : { profile }),
   })
 }
 
@@ -140,12 +211,18 @@ export class UmsEnterpriseAuthenticationProvider extends EnterpriseAuthenticatio
   }
 
   private async postForm(url: string, body: URLSearchParams): Promise<unknown> {
+    return this.requestJSON(url, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    })
+  }
+
+  private async requestJSON(url: string, init: RequestInit): Promise<unknown> {
     let response: Response
     try {
       response = await fetch(url, {
-        method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-        body,
+        ...init,
         signal: AbortSignal.timeout(this.spec.timeoutMs),
       })
     } catch (error: unknown) {
@@ -158,6 +235,85 @@ export class UmsEnterpriseAuthenticationProvider extends EnterpriseAuthenticatio
       return await response.json()
     } catch {
       throw new EnterpriseAuthenticationError('invalid-response', `UMS returned HTTP ${String(response.status)} with a non-JSON body`)
+    }
+  }
+
+  private async fetchProfile(
+    accessToken: string,
+    stableId: string,
+    account: string,
+    loginDisplayName: string | null | undefined,
+  ): Promise<EnterpriseEmployeeProfile | undefined> {
+    const spec = this.spec.profile
+    if (spec === undefined) return undefined
+    try {
+      const authorization = `Bearer ${accessToken}`
+      const userEnvelope = this.parseEnvelope(await this.requestJSON(spec.userURL, {
+        method: 'POST',
+        headers: { accept: 'application/json', authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          userName: account,
+          userStatus: 0,
+          deptIdList: [],
+          pageSize: spec.pageSize,
+          pageNumber: 0,
+        }),
+      }))
+      if (String(userEnvelope.err_code) !== '0') {
+        throw new EnterpriseAuthenticationError(
+          'provider-unavailable',
+          `UMS personnel query failed: ${userEnvelope.err_msg}`,
+          userEnvelope.err_code,
+          userEnvelope.err_msg,
+        )
+      }
+      const page = userPageSchema.safeParse(userEnvelope.data)
+      if (!page.success) throw new EnterpriseAuthenticationError('invalid-response', 'UMS personnel response is missing records')
+      const employee = page.data.records.find(record => record.id === stableId)
+      if (employee === undefined) {
+        throw new EnterpriseAuthenticationError('invalid-response', 'UMS personnel response does not contain the authenticated stable user id')
+      }
+
+      let departmentPath: readonly EnterpriseDepartment[] = Object.freeze([])
+      if (employee.deptId != null) {
+        const treeEnvelope = this.parseEnvelope(await this.requestJSON(spec.departmentTreeURL, {
+          method: 'GET',
+          headers: { accept: 'application/json', authorization },
+        }))
+        if (String(treeEnvelope.err_code) !== '0') {
+          throw new EnterpriseAuthenticationError(
+            'provider-unavailable',
+            `UMS department query failed: ${treeEnvelope.err_msg}`,
+            treeEnvelope.err_code,
+            treeEnvelope.err_msg,
+          )
+        }
+        const tree = departmentTreeSchema.safeParse(treeEnvelope.data)
+        if (!tree.success) throw new EnterpriseAuthenticationError('invalid-response', 'UMS department response is not a valid tree')
+        const found = findDepartmentPath(tree.data, employee.deptId)
+        if (found === undefined) {
+          throw new EnterpriseAuthenticationError('invalid-response', 'UMS department tree does not contain the employee department')
+        }
+        departmentPath = Object.freeze(found.map(department => Object.freeze({
+          id: enterpriseDepartmentId(department.id),
+          name: department.name,
+          level: department.deptLevel,
+        })))
+      }
+
+      const displayName = employee.name ?? loginDisplayName ?? undefined
+      return Object.freeze({
+        ...(displayName === undefined ? {} : { displayName }),
+        ...(employee.email == null ? {} : { email: employee.email }),
+        ...(employee.deptId == null ? {} : { departmentId: enterpriseDepartmentId(employee.deptId) }),
+        ...(employee.deptName == null ? {} : { departmentName: employee.deptName }),
+        departmentPath,
+      })
+    } catch (error: unknown) {
+      /* v8 ignore next -- every provider and wire failure above is normalized; programmer faults must escape. */
+      if (!(error instanceof EnterpriseAuthenticationError)) throw error
+      this.ctx.logger.warn(error)
+      return undefined
     }
   }
 
@@ -203,14 +359,35 @@ export class UmsEnterpriseAuthenticationProvider extends EnterpriseAuthenticatio
     }
     const data = parsed.data
     const subject = enterpriseIdentitySubject(this.spec.providerId, data.id)
+    const profile = await this.fetchProfile(
+      data.access_token,
+      data.id,
+      data.userAccount ?? credentials.username,
+      data.name,
+    )
     return Object.freeze({
       subject,
       ...(data.userAccount == null ? {} : { account: data.userAccount }),
       ...(data.name == null ? {} : { displayName: data.name }),
+      ...(profile === undefined ? {} : { profile }),
       expiresAt: Date.now() + data.expires_in * 1000,
       logout: () => this.logout(data.access_token),
     })
   }
+}
+
+function findDepartmentPath(
+  departments: readonly DepartmentData[],
+  targetId: string,
+  ancestors: readonly DepartmentData[] = [],
+): DepartmentData[] | undefined {
+  for (const department of departments) {
+    const path = [...ancestors, department]
+    if (department.id === targetId) return path
+    const nested = findDepartmentPath(department.children, targetId, path)
+    if (nested !== undefined) return nested
+  }
+  return undefined
 }
 
 export default UmsEnterpriseAuthenticationProvider

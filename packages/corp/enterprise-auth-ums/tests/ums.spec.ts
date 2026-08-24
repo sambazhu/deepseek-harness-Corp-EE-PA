@@ -34,8 +34,11 @@ class MemoryCredentials extends CredentialProvider {
 }
 
 interface MockRequest {
+  readonly method: string
   readonly path: string
   readonly form: URLSearchParams
+  readonly json?: unknown
+  readonly authorization?: string
 }
 
 interface MockUms {
@@ -51,8 +54,13 @@ async function ums(responses: unknown[]): Promise<MockUms> {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(chunk as Buffer)
       requests.push({
+        method: req.method ?? '',
         path: req.url ?? '',
         form: new URLSearchParams(Buffer.concat(chunks).toString('utf8')),
+        ...(req.headers['content-type'] === 'application/json'
+          ? { json: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown }
+          : {}),
+        ...(req.headers.authorization === undefined ? {} : { authorization: req.headers.authorization }),
       })
       const body = responses.shift()
       if (typeof body === 'string') {
@@ -80,9 +88,9 @@ afterEach(async () => {
 })
 
 async function provider(
-  endpoints: Pick<Config, 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint'>,
+  endpoints: Pick<Config, 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint' | 'userEndpoint' | 'departmentTreeEndpoint'>,
   secret?: string,
-  options: Pick<Config, 'providerId' | 'clientSecretRef' | 'timeoutMs'> = {
+  options: Pick<Config, 'providerId' | 'clientSecretRef' | 'timeoutMs' | 'profilePageSize'> = {
     clientSecretRef: 'UMS_TEST_SECRET',
     timeoutMs: 2_000,
   },
@@ -112,6 +120,39 @@ describe('UMS enterprise authentication provider', () => {
           name: 'Employee U',
         },
       },
+      {
+        err_code: 0,
+        err_msg: '成功',
+        data: {
+          records: [{
+            id: '1382279592932413440',
+            name: 'Employee U',
+            email: 'employee-u@example.test',
+            deptId: 'dept-leaf',
+            deptName: 'Research',
+          }],
+        },
+      },
+      {
+        err_code: 0,
+        err_msg: '成功',
+        data: [{
+          id: 'dept-primary',
+          name: 'Head Office',
+          deptLevel: 1,
+          children: [{
+            id: 'dept-unrelated',
+            name: 'Unrelated',
+            deptLevel: 2,
+            children: [],
+          }, {
+            id: 'dept-secondary',
+            name: 'Technology',
+            deptLevel: 2,
+            children: [{ id: 'dept-leaf', name: 'Research', deptLevel: 3, children: [] }],
+          }],
+        }],
+      },
       { err_code: 0, err_msg: '成功', data: '退出成功' },
     ])
     servers.push(mock.server)
@@ -120,6 +161,17 @@ describe('UMS enterprise authentication provider', () => {
     const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'employee-u', password: 'ad-password' })
     expect(grant.subject).toEqual({ providerId: 'ums', subjectId: '1382279592932413440' })
     expect(grant).toMatchObject({ account: 'employee-u', displayName: 'Employee U' })
+    expect(grant.profile).toEqual({
+      displayName: 'Employee U',
+      email: 'employee-u@example.test',
+      departmentId: 'dept-leaf',
+      departmentName: 'Research',
+      departmentPath: [
+        { id: 'dept-primary', name: 'Head Office', level: 1 },
+        { id: 'dept-secondary', name: 'Technology', level: 2 },
+        { id: 'dept-leaf', name: 'Research', level: 3 },
+      ],
+    })
     expect(mock.requests[0]?.path).toBe('/ums-service/oauth/token')
     expect(mock.requests[0]?.form.get('grant_type')).toBe('password')
     expect(mock.requests[0]?.form.get('client_id')).toBe('dsh-client')
@@ -127,9 +179,21 @@ describe('UMS enterprise authentication provider', () => {
     expect(mock.requests[0]?.form.get('client_secret')).toBe('client-secret')
     expect(mock.requests[0]?.form.get('password')).toBe('ad-password')
 
+    expect(mock.requests[1]).toMatchObject({
+      method: 'POST',
+      path: '/ums-service/sys/user/v1/page',
+      authorization: 'Bearer provider-token',
+      json: { userName: 'employee-u', userStatus: 0, deptIdList: [], pageSize: 100, pageNumber: 0 },
+    })
+    expect(mock.requests[2]).toMatchObject({
+      method: 'GET',
+      path: '/ums-service/sys/dept/v1/list/tree/0',
+      authorization: 'Bearer provider-token',
+    })
+
     await grant.logout()
-    expect(mock.requests[1]?.path).toBe('/ums-service/oauth/logout')
-    expect(mock.requests[1]?.form.get('access_token')).toBe('provider-token')
+    expect(mock.requests[3]?.path).toBe('/ums-service/oauth/logout')
+    expect(mock.requests[3]?.form.get('access_token')).toBe('provider-token')
   })
 
   it('uses a complete endpoint pair instead of the configured gateway base URL', async () => {
@@ -140,6 +204,7 @@ describe('UMS enterprise authentication provider', () => {
         err_msg: '成功',
         data: { access_token: 'direct-token', expires_in: 60, id: 'direct-user' },
       },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'direct-user', name: 'Direct User' }] } },
       { err_code: 0, err_msg: '成功' },
     ])
     servers.push(gateway.server, direct.server)
@@ -147,13 +212,18 @@ describe('UMS enterprise authentication provider', () => {
       baseURL: `${gateway.baseURL}/gateway-root?discarded=yes#fragment`,
       tokenEndpoint: `${direct.baseURL}/oauth/token`,
       logoutEndpoint: `${direct.baseURL}/oauth/logout`,
+      userEndpoint: `${direct.baseURL}/sys/user/v1/page`,
+      departmentTreeEndpoint: `${direct.baseURL}/sys/dept/v1/list/tree/0`,
     }, 'client-secret')
 
     const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'p' })
     await grant.logout()
 
     expect(gateway.requests).toEqual([])
-    expect(direct.requests.map(request => request.path)).toEqual(['/oauth/token', '/oauth/logout'])
+    expect(direct.requests.map(request => request.path)).toEqual([
+      '/oauth/token', '/sys/user/v1/page', '/oauth/logout',
+    ])
+    expect(direct.requests[1]?.json).toMatchObject({ userName: 'u' })
   })
 
   it('loads a direct-node endpoint pair without a gateway base URL', async () => {
@@ -181,6 +251,8 @@ describe('UMS enterprise authentication provider', () => {
     [{}, 'UMS configuration requires baseURL or both tokenEndpoint and logoutEndpoint'],
     [{ tokenEndpoint: 'https://ums.test/oauth/token' }, 'UMS tokenEndpoint and logoutEndpoint must be configured together'],
     [{ logoutEndpoint: 'https://ums.test/oauth/logout' }, 'UMS tokenEndpoint and logoutEndpoint must be configured together'],
+    [{ userEndpoint: 'https://ums.test/sys/user/v1/page' }, 'UMS userEndpoint and departmentTreeEndpoint must be configured together'],
+    [{ departmentTreeEndpoint: 'https://ums.test/sys/dept/v1/list/tree/0' }, 'UMS userEndpoint and departmentTreeEndpoint must be configured together'],
     [{ baseURL: 'not a URL' }, 'UMS baseURL must be a single-line absolute URL'],
     [{ baseURL: 'ftp://ums.test' }, 'UMS baseURL must use http or https'],
     [{
@@ -191,6 +263,12 @@ describe('UMS enterprise authentication provider', () => {
       tokenEndpoint: 'https://ums.test/oauth/token',
       logoutEndpoint: 'file:///tmp/logout',
     }, 'UMS logoutEndpoint must use http or https'],
+    [{
+      tokenEndpoint: 'https://ums.test/oauth/token',
+      logoutEndpoint: 'https://ums.test/oauth/logout',
+      userEndpoint: 'https://ums.test/sys/user/v1/page\n',
+      departmentTreeEndpoint: 'https://ums.test/sys/dept/v1/list/tree/0',
+    }, 'UMS userEndpoint must be a single-line absolute URL'],
   ] as const)('rejects invalid endpoint configuration %#', async (endpoints, message) => {
     await expect(provider(endpoints)).rejects.toThrow(message)
   })
@@ -201,7 +279,10 @@ describe('UMS enterprise authentication provider', () => {
       { err_code: 0, err_msg: '成功', data: { access_token: 'missing-id', expires_in: 3600 } },
     ])
     servers.push(mock.server)
-    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const ctx = await provider({
+      tokenEndpoint: `${mock.baseURL}/oauth/token`,
+      logoutEndpoint: `${mock.baseURL}/oauth/logout`,
+    }, 'client-secret')
 
     await expect(ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'bad' }))
       .rejects.toMatchObject({ code: 'provider-rejected', providerCode: 41001, providerMessage: '账号或密码错误' })
@@ -231,7 +312,10 @@ describe('UMS enterprise authentication provider', () => {
       { err_code: '41002', err_msg: '退出失败' },
     ])
     servers.push(mock.server)
-    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const ctx = await provider({
+      tokenEndpoint: `${mock.baseURL}/oauth/token`,
+      logoutEndpoint: `${mock.baseURL}/oauth/logout`,
+    }, 'client-secret')
     await expect(ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'p' }))
       .rejects.toMatchObject({ code: 'invalid-response', message: 'UMS returned HTTP 200 with a non-JSON body' })
     await expect(ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'p' }))
@@ -242,6 +326,95 @@ describe('UMS enterprise authentication provider', () => {
       providerCode: '41002',
       providerMessage: '退出失败',
     })
+  })
+
+  it('keeps authentication usable when optional profile enrichment fails', async () => {
+    const mock = await ums([
+      {
+        err_code: 0,
+        err_msg: '成功',
+        data: {
+          access_token: 'profile-failure-token',
+          expires_in: 60,
+          id: 'profile-failure-user',
+          name: 'Fallback Name',
+        },
+      },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'other-user', name: 'Wrong User' }] } },
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret', { profilePageSize: 25 })
+
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'fallback', password: 'p' })
+    expect(grant).toMatchObject({ displayName: 'Fallback Name' })
+    expect(grant).not.toHaveProperty('profile')
+    expect(mock.requests[1]?.json).toMatchObject({ pageSize: 25 })
+    await grant.logout()
+  })
+
+  it.each([
+    ['personnel rejection', { err_code: 41003, err_msg: '人员查询失败' }],
+    ['malformed personnel response', { err_code: 0, err_msg: '成功', data: {} }],
+  ])('omits profile data after %s', async (_name, profileResponse) => {
+    const mock = await ums([
+      { err_code: 0, err_msg: '成功', data: { access_token: 'profile-token', expires_in: 60, id: 'stable-user' } },
+      profileResponse,
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'employee', password: 'p' })
+    expect(grant).not.toHaveProperty('profile')
+    await grant.logout()
+  })
+
+  it.each([
+    ['department rejection', { err_code: 41004, err_msg: '部门查询失败' }],
+    ['malformed department tree', { err_code: 0, err_msg: '成功', data: {} }],
+    ['missing department', { err_code: 0, err_msg: '成功', data: [] }],
+  ])('omits profile data after %s', async (_name, treeResponse) => {
+    const mock = await ums([
+      { err_code: 0, err_msg: '成功', data: { access_token: 'profile-token', expires_in: 60, id: 'stable-user' } },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'stable-user', deptId: 'missing', deptName: 'Missing' }] } },
+      treeResponse,
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'employee', password: 'p' })
+    expect(grant).not.toHaveProperty('profile')
+    await grant.logout()
+  })
+
+  it('uses the login label when personnel metadata omits optional fields', async () => {
+    const mock = await ums([
+      {
+        err_code: 0,
+        err_msg: '成功',
+        data: { access_token: 'profile-token', expires_in: 60, id: 'stable-user', name: 'Login Label' },
+      },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'stable-user', name: null, email: null, deptId: null, deptName: null }] } },
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'employee', password: 'p' })
+    expect(grant.profile).toEqual({ displayName: 'Login Label', departmentPath: [] })
+    await grant.logout()
+  })
+
+  it('returns an empty presentation snapshot when UMS supplies no optional labels', async () => {
+    const mock = await ums([
+      { err_code: 0, err_msg: '成功', data: { access_token: 'profile-token', expires_in: 60, id: 'stable-user' } },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'stable-user', name: null }] } },
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({ baseURL: mock.baseURL }, 'client-secret')
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'employee', password: 'p' })
+    expect(grant.profile).toEqual({ departmentPath: [] })
+    await grant.logout()
   })
 
   it('fails before the network when the client-secret reference is absent', async () => {
