@@ -1,140 +1,77 @@
-/**
- * Welcome-notice state derived from the welcome settings scope. The scope is
- * the transport: a loopback browser follows the durable Host section, while a
- * remote browser's memory-mode scope never answers and the acknowledgement
- * stays process-local here.
- */
+/** Browser-local acknowledgement for the product welcome notice. */
 
-import type { SettingsScope, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
-import {
-  WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_VERSION,
-} from '../onboarding-copy.ts'
+import { WELCOME_NOTICE_STORAGE_KEY, WELCOME_NOTICE_VERSION } from '../onboarding-copy.ts'
 
 /** State rendered by the welcome step. */
 export interface WelcomeNoticeState {
-  status: 'idle' | 'loading' | 'ready' | 'saving' | 'error'
+  status: 'idle' | 'ready'
   acknowledged: boolean
-  error: string | null
 }
 
-/** The welcome section as the notice reads it. */
-export type WelcomeSection = Record<string, unknown>
-
-/**
- * Accept any object section verbatim; a malformed durable value reads as an
- * empty section, so the notice treats it as unacknowledged instead of leaving
- * the scope stuck on its previous value.
- * @param section - the wire section value.
- * @returns the section object, or an empty one for non-object values.
- */
-export function decodeWelcomeSection(section: unknown): WelcomeSection {
-  return typeof section === 'object' && section !== null && !Array.isArray(section)
-    ? section as WelcomeSection
-    : {}
+/** Minimal browser storage face used by the acknowledgement controller. */
+export interface WelcomeNoticeStorage {
+  /** @param key - browser-local item key. @returns the stored value, or null when absent. */
+  getItem(key: string): string | null
+  /** @param key - browser-local item key. @param value - value to persist. */
+  setItem(key: string, value: string): void
 }
 
-/* v8 ignore next 3 -- closed-union default only defends future source widening */
-function assertNever(_value: never): never {
-  throw new Error('unexpected welcome settings status')
+/** Resolve localStorage without making non-browser or storage-disabled clients fail to boot. */
+function resolveBrowserStorage(): WelcomeNoticeStorage | undefined {
+  try {
+    return globalThis.localStorage
+  } catch {
+    // Browsers may deny storage for opaque or policy-restricted origins.
+    return undefined
+  }
 }
 
-/** Coordinates durable Host acknowledgement or a process-local remote fallback. */
+/** Coordinates browser-local acknowledgement with a process-local fallback. */
 export class WelcomeNoticeStore {
   /** uSES-safe state source shared by the registered welcome step. */
   readonly store: SnapshotStore<WelcomeNoticeState> = createSnapshotStore<WelcomeNoticeState>({
-    status: 'idle', acknowledged: false, error: null,
+    status: 'idle', acknowledged: false,
   })
 
   private localAcknowledged = false
-  private saving = false
-  private following: (() => void) | undefined
+
+  /** @param storage - browser storage; tests may supply an isolated implementation. */
+  constructor(private readonly storage: WelcomeNoticeStorage | undefined = resolveBrowserStorage()) {}
 
   /**
-   * @param scope - the welcome settings namespace scope; its memory mode is
-   * what keeps a remote browser process-local.
-   */
-  constructor(private readonly scope: SettingsScope<WelcomeSection>) {}
-
-  /**
-   * Begin following the bound scope (idempotent) and publish its current answer.
+   * Read the exact acknowledged copy version.
    * @returns settlement after the current answer is published.
    */
   load(): Promise<void> {
-    this.following ??= this.scope.subscribe(() => { this.derive() })
-    this.derive()
+    let acknowledged = this.localAcknowledged
+    if (!acknowledged && this.storage !== undefined) {
+      try {
+        acknowledged = this.storage.getItem(WELCOME_NOTICE_STORAGE_KEY) === WELCOME_NOTICE_VERSION
+      } catch {
+        // A storage read failure leaves this browser process unacknowledged.
+      }
+    }
+    this.store.set({ status: 'ready', acknowledged })
     return Promise.resolve()
   }
 
   /**
-   * Persist this copy version, or advance only this process for a remote
-   * browser. Success is judged against the state the write left behind, so a
-   * refused or failed write reports false after its recovery read settles.
-   * @returns true when the selected persistence mode holds the acknowledgement.
+   * Acknowledge this copy in the browser profile, falling back to this process
+   * when browser storage is unavailable.
+   * @returns true after the visible notice can close.
    */
-  async acknowledge(): Promise<boolean> {
-    if (this.scope.getSnapshot().mode === 'memory') {
-      this.localAcknowledged = true
-      this.derive()
-      return true
-    }
-    this.saving = true
-    this.store.update((state) => { state.status = 'saving'; state.error = null })
-    try {
-      await this.scope.set(WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_VERSION)
-    } finally {
-      this.saving = false
-    }
-    this.derive()
-    const { acknowledged } = this.store.getSnapshot()
-    if (!acknowledged) {
-      this.store.update((state) => {
-        state.status = 'error'
-        state.error = 'the acknowledgement did not persist'
-      })
-    }
-    return acknowledged
-  }
-
-  /** Stop following the scope. */
-  dispose(): void {
-    this.following?.()
-    this.following = undefined
-  }
-
-  private derive(): void {
-    if (this.saving) return
-    const scope = this.scope.getSnapshot()
-    if (scope.mode === 'memory') {
-      this.store.update((state) => {
-        state.status = 'ready'
-        state.acknowledged = this.localAcknowledged
-        state.error = null
-      })
-      return
-    }
-    switch (scope.status) {
-      case 'loading':
-        this.store.update((state) => { state.status = 'loading'; state.error = null })
-        return
-      case 'unavailable':
-        this.store.update((state) => {
-          state.status = 'error'
-          state.acknowledged = false
-          state.error = 'welcome acknowledgement settings are unavailable'
-        })
-        return
-      case 'ready': {
-        const acknowledged = scope.value?.[WELCOME_NOTICE_ACK_FIELD] === WELCOME_NOTICE_VERSION
-        this.store.update((state) => {
-          state.status = 'ready'
-          state.acknowledged = acknowledged
-          state.error = null
-        })
-        return
+  acknowledge(): Promise<true> {
+    this.localAcknowledged = true
+    if (this.storage !== undefined) {
+      try {
+        this.storage.setItem(WELCOME_NOTICE_STORAGE_KEY, WELCOME_NOTICE_VERSION)
+      } catch {
+        // Quota and privacy failures only make acknowledgement process-local.
       }
-      /* v8 ignore next -- every current settings scope status is handled above */
-      default: return assertNever(scope.status)
     }
+    this.store.set({ status: 'ready', acknowledged: true })
+    return Promise.resolve(true)
   }
 }

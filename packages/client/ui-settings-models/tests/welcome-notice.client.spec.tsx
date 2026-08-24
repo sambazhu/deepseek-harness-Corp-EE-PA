@@ -2,21 +2,12 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
-import { Context } from '@deepseek-ai/cordis'
-import { SettingsSchemaService } from '@deepseek-ai/dsh-client-ui-settings/src/client/schema.ts'
-import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
-import { SettingsScopeController } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-scope.ts'
-
-/** Stateless schema service for scope construction in this jsdom fixture. */
-const schemaService = new SettingsSchemaService(new Context())
 import { WelcomeNotice } from '../src/client/WelcomeNotice.tsx'
 import type { WelcomeNoticeProps } from '../src/client/WelcomeNotice.tsx'
-import { decodeWelcomeSection, WelcomeNoticeStore } from '../src/client/welcome-store.ts'
-import type { WelcomeSection } from '../src/client/welcome-store.ts'
+import { WelcomeNoticeStore, type WelcomeNoticeStorage } from '../src/client/welcome-store.ts'
 import { en, zh } from '../src/client/locales.ts'
 import {
-  WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_COPY, WELCOME_NOTICE_SETTINGS_NAMESPACE,
-  WELCOME_NOTICE_VERSION,
+  WELCOME_NOTICE_COPY, WELCOME_NOTICE_STORAGE_KEY, WELCOME_NOTICE_VERSION,
 } from '../src/onboarding-copy.ts'
 
 afterEach(() => {
@@ -24,52 +15,23 @@ afterEach(() => {
   document.getElementById('root')?.remove()
 })
 
-function response<T>(value: T) {
-  return { rpcId: 'welcome-rpc' as never, result: { ok: true as const, value } }
-}
-
-function welcomeView(value: unknown, revision = 0) {
+function storage(version?: string, failWrite = false): WelcomeNoticeStorage & {
+  setItem: ReturnType<typeof vi.fn>
+} {
   return {
-    ns: WELCOME_NOTICE_SETTINGS_NAMESPACE,
-    schema: {},
-    value,
-    base: {},
-    user: {},
-    applies: 'live' as const,
-    secrets: [],
-    revision,
+    getItem: () => version ?? null,
+    setItem: vi.fn(() => {
+      if (failWrite) throw new Error('browser storage denied')
+    }),
   }
 }
 
-function mount(
-  version?: string,
-  mutateImpl: () => Promise<unknown> = () =>
-    Promise.resolve(response(welcomeView({ [WELCOME_NOTICE_ACK_FIELD]: WELCOME_NOTICE_VERSION }, 1))),
-) {
+function mount(version?: string, failWrite = false) {
   const appRoot = document.createElement('div')
   appRoot.id = 'root'
   document.body.append(appRoot)
-  const mutate = vi.fn(mutateImpl)
-  const api = {
-    settings: {
-      describe: () => Promise.resolve(response({
-        writable: true,
-        hasDocument: false,
-        namespaces: [welcomeView(version === undefined ? {} : { [WELCOME_NOTICE_ACK_FIELD]: version })],
-      })),
-      mutate,
-    },
-  }
-  const mirror = new SettingsDescribeMirror(api as never)
-  const scope = new SettingsScopeController<WelcomeSection>(
-    api as never,
-    { namespace: WELCOME_NOTICE_SETTINGS_NAMESPACE, decode: decodeWelcomeSection },
-    mirror,
-    'host',
-    schemaService,
-  )
-  const controller = new WelcomeNoticeStore(scope)
-  void mirror.load()
+  const browserStorage = storage(version, failWrite)
+  const controller = new WelcomeNoticeStore(browserStorage)
   const complete = vi.fn()
   const unusedHook = (() => { throw new Error('unused standard hook') }) as never
   const props: WelcomeNoticeProps = {
@@ -82,7 +44,7 @@ function mount(
     useWelcome: bindSnapshotSelector(controller.store),
     t: key => zh[key],
   }
-  return { ...render(<WelcomeNotice {...props} />), complete, controller, mirror, mutate, appRoot }
+  return { ...render(<WelcomeNotice {...props} />), complete, controller, browserStorage, appRoot }
 }
 
 describe('WelcomeNotice', () => {
@@ -114,45 +76,32 @@ describe('WelcomeNotice', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
-  it('completes only after the acknowledgement write commits', async () => {
+  it('persists the version and completes after the explicit action', async () => {
     const h = mount()
     await screen.findByRole('dialog')
     fireEvent.click(screen.getByRole('button', { name: WELCOME_NOTICE_COPY.zh.continueLabel }))
     await act(async () => { await Promise.resolve() })
-    expect(h.mutate).toHaveBeenCalledOnce()
+    expect(h.browserStorage.setItem).toHaveBeenCalledWith(
+      WELCOME_NOTICE_STORAGE_KEY,
+      WELCOME_NOTICE_VERSION,
+    )
     expect(h.complete).toHaveBeenCalledOnce()
   })
 
   it('skips itself when this exact version was already acknowledged', async () => {
     const h = mount(WELCOME_NOTICE_VERSION)
-    await act(async () => {
-      await h.mirror.load()
-      await h.controller.load()
-    })
+    await act(async () => { await h.controller.load() })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(h.complete).toHaveBeenCalledOnce()
   })
 
-  it('keeps the sole action disabled while saving and reports a refused write', async () => {
-    let resolveWrite!: (value: unknown) => void
-    const write = new Promise<unknown>((resolve) => { resolveWrite = resolve })
-    const h = mount(undefined, () => write)
+  it('closes for this process when browser persistence is refused', async () => {
+    const h = mount(undefined, true)
     await screen.findByRole('dialog')
-    const action = screen.getByRole<HTMLButtonElement>('button', { name: WELCOME_NOTICE_COPY.zh.continueLabel })
-    fireEvent.click(action)
-    expect(action.disabled).toBe(true)
-    resolveWrite({
-      rpcId: 'welcome-refused' as never,
-      result: {
-        ok: false,
-        error: {
-          code: 'settings-rejected',
-          message: 'read only',
-          details: { ns: WELCOME_NOTICE_SETTINGS_NAMESPACE },
-        },
-      },
-    })
-    expect((await screen.findByRole('alert')).textContent).toBe(zh.welcomeError)
-    expect(h.complete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: WELCOME_NOTICE_COPY.zh.continueLabel }))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(h.complete).toHaveBeenCalledOnce()
   })
 })
