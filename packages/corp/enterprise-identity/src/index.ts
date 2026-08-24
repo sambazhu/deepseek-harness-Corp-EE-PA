@@ -18,6 +18,12 @@ export type IdentityProviderId = Branded<'IdentityProviderId'>
 export type IdentitySubjectId = Branded<'IdentitySubjectId'>
 /** Stable channel adapter identifier. */
 export type EnterpriseChannelId = Branded<'EnterpriseChannelId'>
+/** Stable external account handled by one channel adapter, such as a WeCom bot. */
+export type EnterpriseChannelAccountId = Branded<'EnterpriseChannelAccountId'>
+/** Provider-local conversation identity handled by one channel account. */
+export type EnterpriseChannelConversationId = Branded<'EnterpriseChannelConversationId'>
+/** Provider-local inbound message identity used for durable deduplication. */
+export type EnterpriseInboundMessageId = Branded<'EnterpriseInboundMessageId'>
 /** Administrator-owned model-policy identifier. */
 export type ModelPolicyId = Branded<'ModelPolicyId'>
 /** Immutable employee-extension revision identity. */
@@ -47,6 +53,7 @@ export interface EnterprisePrincipal {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 const SYMBOLIC_ID = /^[a-z][a-z0-9-]{0,63}$/u
 const SUBJECT_MAX_LENGTH = 512
+const CHANNEL_EXTERNAL_ID_MAX_LENGTH = 512
 
 function uuidId<B extends string>(kind: string, value: string): Branded<B> {
   if (!UUID.test(value)) throw new TypeError(`${kind} "${value}" must be a UUID`)
@@ -128,6 +135,40 @@ export function enterpriseIdentitySubject(provider: string, subject: string): En
  */
 export function enterpriseChannelId(value: string): EnterpriseChannelId {
   return symbolicId<'EnterpriseChannelId'>('enterprise channel id', value)
+}
+
+function channelExternalId<B extends string>(kind: string, value: string): Branded<B> {
+  if (value.length === 0 || value.length > CHANNEL_EXTERNAL_ID_MAX_LENGTH || value.trim() !== value) {
+    throw new TypeError(`${kind} must be trimmed, non-empty, and at most ${CHANNEL_EXTERNAL_ID_MAX_LENGTH} characters`)
+  }
+  return value as Branded<B>
+}
+
+/**
+ * Validate and brand one channel account identity.
+ * @param value - provider-issued account identity.
+ * @returns the branded account identity.
+ */
+export function enterpriseChannelAccountId(value: string): EnterpriseChannelAccountId {
+  return channelExternalId<'EnterpriseChannelAccountId'>('enterprise channel account id', value)
+}
+
+/**
+ * Validate and brand one provider-local conversation identity.
+ * @param value - provider-issued conversation identity.
+ * @returns the branded conversation identity.
+ */
+export function enterpriseChannelConversationId(value: string): EnterpriseChannelConversationId {
+  return channelExternalId<'EnterpriseChannelConversationId'>('enterprise channel conversation id', value)
+}
+
+/**
+ * Validate and brand one provider-local inbound message identity.
+ * @param value - provider-issued message identity.
+ * @returns the branded inbound message identity.
+ */
+export function enterpriseInboundMessageId(value: string): EnterpriseInboundMessageId {
+  return channelExternalId<'EnterpriseInboundMessageId'>('enterprise inbound message id', value)
 }
 
 /**

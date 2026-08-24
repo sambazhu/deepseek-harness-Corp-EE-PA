@@ -389,6 +389,46 @@ Depends on: [`LocalConfig`](#deepseek-aidsh-bash-local)
 
 Source: [`packages/shell/bash-sandbox/src/index.ts:35`](../packages/shell/bash-sandbox/src/index.ts)
 
+<a id="deepseek-aidsh-channel-wecom"></a>
+
+## `@deepseek-ai/dsh-channel-wecom`
+
+Requires: `credentials` · `enterpriseDirectory` · `enterpriseConversations`
+
+```ts config-catalog
+/** Enterprise WeCom channel plugin configuration. */
+export interface Config {
+  /** Administrator-owned assistant profile shared by Web and personal WeCom bots. */
+  readonly assistantProfileId: string
+  /** Identity-provider id owning encoded `(botId, userid)` subjects. */
+  readonly identityProviderId?: string
+  /** Optional private-deployment WebSocket URL for every employee bot. */
+  readonly wsUrl?: string
+  /** Lifetime of an employee's provider-side verification code. */
+  readonly bindingCodeTtlMs?: number
+  /** Deadline for one bot to authenticate during startup. */
+  readonly connectTimeoutMs?: number
+  /** Deadline for one accepted employee turn before cancellation. */
+  readonly replyTimeoutMs?: number
+  /** SDK reconnect base delay. */
+  readonly reconnectIntervalMs?: number
+  /** SDK reconnect attempts after a lost connection. */
+  readonly maxReconnectAttempts?: number
+  /** SDK authentication attempts before terminal failure. */
+  readonly maxAuthFailureAttempts?: number
+  /** SDK heartbeat interval. */
+  readonly heartbeatIntervalMs?: number
+  /** SDK request deadline. */
+  readonly requestTimeoutMs?: number
+  /** Maximum UTF-8 bytes in each outbound Markdown message. */
+  readonly maxReplyBytes?: number
+  /** Maximum UTF-8 bytes accepted from one private text frame. */
+  readonly maxInboundTextBytes?: number
+}
+```
+
+Source: [`packages/corp/channel-wecom/src/index.ts:48`](../packages/corp/channel-wecom/src/index.ts)
+
 <a id="deepseek-aidsh-client-connection"></a>
 
 ## `@deepseek-ai/dsh-client-connection`
@@ -634,7 +674,33 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:40`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:61`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-model-policy"></a>
+
+## `@deepseek-ai/dsh-enterprise-model-policy`
+
+```ts config-catalog
+/** Corporate model-policy plugin configuration. */
+export interface Config {
+  /** Complete deployment-owned policy directory. */
+  readonly policies: EnterpriseModelPolicyConfig[]
+}
+
+/** One administrator-configured immutable model policy. */
+export interface EnterpriseModelPolicyConfig {
+  /** Stable policy id referenced by assistant profiles. */
+  readonly id: string
+  /** Registered administrator-owned provider route. */
+  readonly provider: string
+  /** Provider-owned model id. */
+  readonly model: string
+  /** Optional adapter-owned reasoning effort. */
+  readonly reasoningEffort?: string
+}
+```
+
+Source: [`packages/corp/enterprise-model-policy/src/index.ts:22`](../packages/corp/enterprise-model-policy/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-web-auth"></a>
 
@@ -3393,7 +3459,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-command-goal` — requires `commands` · `goals` ([`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts))
 - `@deepseek-ai/dsh-commands` ([`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts))
 - `@deepseek-ai/dsh-cordis-client-runner` ([`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts))
-- `@deepseek-ai/dsh-enterprise-conversation` — requires `agentPresets` · `agents` · `enterpriseDirectory` · `sessionPersistence` ([`packages/corp/enterprise-conversation/src/index.ts`](../packages/corp/enterprise-conversation/src/index.ts))
+- `@deepseek-ai/dsh-enterprise-conversation` — requires `agentPresets` · `agents` · `enterpriseDirectory` · `enterpriseModelPolicies` · `sessionPersistence` ([`packages/corp/enterprise-conversation/src/index.ts`](../packages/corp/enterprise-conversation/src/index.ts))
+- `@deepseek-ai/dsh-enterprise-wecom-web` — requires `enterpriseWebSessions` · `enterpriseWecomChannels` · `webServer` ([`packages/corp/enterprise-wecom-web/src/index.ts`](../packages/corp/enterprise-wecom-web/src/index.ts))
 - `@deepseek-ai/dsh-fs-e2b` — requires `e2b` ([`packages/e2b/fs-e2b/src/index.ts`](../packages/e2b/fs-e2b/src/index.ts))
 - `@deepseek-ai/dsh-fs-observation-policy` ([`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts))
 - `@deepseek-ai/dsh-goal-round-driver` — requires `agents` · `goals` · `sessions` ([`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts))

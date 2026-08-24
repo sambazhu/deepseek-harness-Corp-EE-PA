@@ -11,6 +11,7 @@
     { "path": "../../preset/agent-presets" },
     { "path": "../../session/session-persistence" },
     { "path": "../enterprise-identity" },
+    { "path": "../enterprise-model-policy" },
     { "path": "../enterprise-directory" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]

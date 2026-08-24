@@ -6,6 +6,8 @@
     { "path": "../../../vendor/cosmokit" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
+    { "path": "../../credentials/credentials" },
+    { "path": "../../llm/llm" },
     { "path": "../../core/session" },
     { "path": "../enterprise-identity" },
     { "path": "../enterprise-directory" },

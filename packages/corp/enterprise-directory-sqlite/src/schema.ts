@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 /** Current corporate-directory physical schema version. */
-export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 1
+export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 3
 /** Application id reserved for corporate-directory SQLite databases. */
 export const ENTERPRISE_DIRECTORY_APPLICATION_ID = 0x44534845
 
@@ -17,6 +17,7 @@ async function createDatabaseFile(path: string): Promise<void> {
     const handle = await open(path, 'wx', 0o600)
     await handle.close()
   } catch (error) {
+    /* v8 ignore next 2 -- a non-EEXIST exclusive-create failure requires an external filesystem or permission fault. */
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
 }
@@ -68,12 +69,15 @@ function configure(db: DatabaseSync, path: string, journalMode: JournalMode): vo
     db.exec('COMMIT')
     began = false
   } catch (error: unknown) {
+    /* v8 ignore else -- every failure in this try occurs before the successful COMMIT clears began. */
     if (began) {
       try {
         db.exec('ROLLBACK')
+      /* v8 ignore start -- rollback failure requires a second SQLite or storage fault while preserving the first failure. */
       } catch {
         // Preserve the actionable schema-ownership failure.
       }
+      /* v8 ignore stop */
     }
     throw error
   }
@@ -116,6 +120,30 @@ function initialize(db: DatabaseSync): void {
       updated_at            INTEGER NOT NULL,
       UNIQUE (employee_id, profile_id)
     ) STRICT;
+    CREATE TABLE channel_account_owners (
+      channel_id         TEXT NOT NULL,
+      channel_account_id TEXT NOT NULL,
+      employee_id        TEXT NOT NULL REFERENCES employees(id),
+      created_at         INTEGER NOT NULL,
+      PRIMARY KEY (channel_id, channel_account_id)
+    ) STRICT;
+    CREATE TABLE employee_channel_accounts (
+      channel_id          TEXT NOT NULL,
+      employee_id         TEXT NOT NULL REFERENCES employees(id),
+      channel_account_id  TEXT NOT NULL,
+      credential_ref      TEXT NOT NULL UNIQUE,
+      state               TEXT NOT NULL CHECK (state IN ('pending', 'active')),
+      identity_provider_id TEXT,
+      identity_subject_id TEXT,
+      created_at           INTEGER NOT NULL,
+      updated_at           INTEGER NOT NULL,
+      PRIMARY KEY (channel_id, employee_id),
+      UNIQUE (channel_id, channel_account_id),
+      CHECK (
+        (state = 'pending' AND identity_provider_id IS NULL AND identity_subject_id IS NULL)
+        OR (state = 'active' AND identity_provider_id IS NOT NULL AND identity_subject_id IS NOT NULL)
+      )
+    ) STRICT;
     CREATE TABLE session_ownership (
       session_id             TEXT PRIMARY KEY,
       reservation_id         TEXT NOT NULL UNIQUE,
@@ -133,6 +161,45 @@ function initialize(db: DatabaseSync): void {
     CREATE INDEX session_ownership_employee_created
       ON session_ownership (employee_id, created_at DESC)
       WHERE state = 'active';
+    CREATE TABLE channel_conversation_bindings (
+      channel_id              TEXT NOT NULL,
+      channel_account_id      TEXT NOT NULL,
+      channel_conversation_id TEXT NOT NULL,
+      reservation_id          TEXT NOT NULL UNIQUE,
+      state                   TEXT NOT NULL CHECK (state IN ('provisioning', 'active')),
+      employee_assistant_id   TEXT NOT NULL REFERENCES employee_assistants(id),
+      employee_id             TEXT NOT NULL REFERENCES employees(id),
+      session_id              TEXT NOT NULL UNIQUE REFERENCES session_ownership(session_id) ON DELETE CASCADE,
+      created_at              INTEGER NOT NULL,
+      activated_at            INTEGER,
+      PRIMARY KEY (channel_id, channel_account_id, channel_conversation_id)
+    ) STRICT;
+    CREATE TABLE inbound_receipts (
+      channel_id         TEXT NOT NULL,
+      channel_account_id TEXT NOT NULL,
+      inbound_message_id TEXT NOT NULL,
+      sender_subject_id  TEXT NOT NULL,
+      prompt_text        TEXT NOT NULL,
+      state              TEXT NOT NULL CHECK (state IN ('accepted', 'processing', 'completed', 'failed', 'replied')),
+      employee_id        TEXT REFERENCES employees(id),
+      session_id         TEXT REFERENCES session_ownership(session_id),
+      user_message_id    TEXT,
+      reply_text         TEXT,
+      failure_code       TEXT,
+      created_at         INTEGER NOT NULL,
+      updated_at         INTEGER NOT NULL,
+      PRIMARY KEY (channel_id, channel_account_id, inbound_message_id),
+      CHECK (
+        (state = 'accepted' AND employee_id IS NULL AND session_id IS NULL AND user_message_id IS NULL AND reply_text IS NULL AND failure_code IS NULL)
+        OR (state = 'processing' AND employee_id IS NOT NULL AND session_id IS NOT NULL AND user_message_id IS NOT NULL AND reply_text IS NULL AND failure_code IS NULL)
+        OR (state = 'completed' AND employee_id IS NOT NULL AND session_id IS NOT NULL AND user_message_id IS NOT NULL AND reply_text IS NOT NULL AND failure_code IS NULL)
+        OR (state = 'failed' AND reply_text IS NOT NULL AND failure_code IS NOT NULL)
+        OR (state = 'replied' AND reply_text IS NOT NULL)
+      )
+    ) STRICT;
+    CREATE INDEX inbound_receipts_pending
+      ON inbound_receipts (channel_id, channel_account_id, created_at)
+      WHERE state != 'replied';
   `)
   db.exec(`PRAGMA application_id = ${ENTERPRISE_DIRECTORY_APPLICATION_ID}`)
   db.exec(`PRAGMA user_version = ${ENTERPRISE_DIRECTORY_SCHEMA_VERSION}`)

@@ -5,16 +5,22 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {
   AssistantProfileId,
   EmployeeAssistantId,
   EmployeeExtensionRevisionId,
   EmployeeId,
+  EnterpriseChannelAccountId,
+  EnterpriseChannelConversationId,
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
+  EnterpriseInboundMessageId,
   EnterprisePrincipal,
   EnterpriseRole,
+  IdentitySubjectId,
   ModelPolicyId,
 } from '@deepseek-ai/dsh-enterprise-identity'
 
@@ -23,15 +29,22 @@ export type {
   EmployeeAssistantId,
   EmployeeExtensionRevisionId,
   EmployeeId,
+  EnterpriseChannelAccountId,
+  EnterpriseChannelConversationId,
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
+  EnterpriseInboundMessageId,
   EnterprisePrincipal,
   EnterpriseRole,
+  IdentitySubjectId,
   ModelPolicyId,
 } from '@deepseek-ai/dsh-enterprise-identity'
 
 /** Lifecycle state shared by employees, profiles, and assignments. */
 export type EnterpriseRecordStatus = 'active' | 'disabled'
+
+/** Verification state for one employee-owned external channel account. */
+export type EmployeeChannelAccountState = 'pending' | 'active'
 
 /** One internal employee account. Display metadata never grants authority. */
 export interface EmployeeRecord {
@@ -84,6 +97,26 @@ export interface EmployeeAssistantRecord {
   /** Creation time in Unix epoch milliseconds. */
   readonly createdAt: number
   /** Last administrative update time in Unix epoch milliseconds. */
+  readonly updatedAt: number
+}
+
+/** One employee-owned external channel account with a credential reference. */
+export interface EmployeeChannelAccountRecord {
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Employee allowed to configure and use the account. */
+  readonly employeeId: EmployeeId
+  /** Provider account identity, such as a WeCom bot id. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider secret reference; the directory never resolves its value. */
+  readonly credentialRef: CredentialRef
+  /** Whether the account still requires proof from its provider-side user. */
+  readonly state: EmployeeChannelAccountState
+  /** Verified external user identity when the account is active. */
+  readonly subject?: EnterpriseIdentitySubject
+  /** Creation time in Unix epoch milliseconds. */
+  readonly createdAt: number
+  /** Last durable update time in Unix epoch milliseconds. */
   readonly updatedAt: number
 }
 
@@ -155,6 +188,30 @@ export interface AssignEmployeeAssistantInput {
   readonly extensionRevisionId?: EmployeeExtensionRevisionId
 }
 
+/** Input for registering one pending employee-owned channel account. */
+export interface CreateEmployeeChannelAccountInput {
+  /** Authenticated employee who owns the account. */
+  readonly employeeId: EmployeeId
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Provider account identity. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Credential reference written by the channel Consumer. */
+  readonly credentialRef: CredentialRef
+}
+
+/** Input for activating a pending account with provider-side identity proof. */
+export interface ActivateEmployeeChannelAccountInput {
+  /** Authenticated employee who owns the pending account. */
+  readonly employeeId: EmployeeId
+  /** Channel adapter that owns the account. */
+  readonly channelId: EnterpriseChannelId
+  /** Exact account being verified. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider-authenticated user identity proved through the channel. */
+  readonly subject: EnterpriseIdentitySubject
+}
+
 /** Input for reserving ownership before unpublished Agent creation. */
 export interface ReserveSessionOwnershipInput {
   /** Caller-minted Harness Session identity. */
@@ -173,6 +230,155 @@ export interface SessionOwnershipReservation {
   commit(): void
   /** Remove the exact still-pending reservation; a committed reservation is also removed during publication rollback. */
   rollback(): void
+}
+
+/** Active mapping from one external channel conversation to an owned Harness Session. */
+export interface ChannelConversationBindingRecord {
+  /** Channel adapter owning the mapping. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured channel account, such as one WeCom bot. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider-local private conversation identity. */
+  readonly channelConversationId: EnterpriseChannelConversationId
+  /** Employee assistant whose composition the Session uses. */
+  readonly employeeAssistantId: EmployeeAssistantId
+  /** Employee authorized for the external conversation. */
+  readonly employeeId: EmployeeId
+  /** Harness Session selected for the external conversation. */
+  readonly sessionId: SessionId
+  /** Reservation creation time in Unix epoch milliseconds. */
+  readonly createdAt: number
+  /** Activation time in Unix epoch milliseconds. */
+  readonly activatedAt: number
+}
+
+/** Input that atomically reserves channel binding and Session ownership. */
+export interface ReserveChannelConversationInput {
+  /** Caller-minted Harness Session identity. */
+  readonly sessionId: SessionId
+  /** Employee assistant selected from the authenticated employee and bot profile. */
+  readonly employeeAssistantId: EmployeeAssistantId
+  /** Channel adapter owning the external conversation. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured channel account. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider-local conversation identity. */
+  readonly channelConversationId: EnterpriseChannelConversationId
+}
+
+/** Existing channel mapping or one unpublished reservation committed with Agent publication. */
+export type ChannelConversationResolution =
+  | {
+    readonly kind: 'existing'
+    readonly binding: ChannelConversationBindingRecord
+  }
+  | {
+    readonly kind: 'reserved'
+    readonly binding: Omit<ChannelConversationBindingRecord, 'activatedAt'>
+    readonly ownership: Omit<SessionOwnershipRecord, 'activatedAt'>
+    /** Atomically activate the exact binding and Session ownership reservation. */
+    commit(): void
+    /** Remove the exact reservation, including a committed pair during publication rollback. */
+    rollback(): void
+  }
+
+/** Durable processing state for one accepted channel message. */
+export type InboundReceiptState = 'accepted' | 'processing' | 'completed' | 'failed' | 'replied'
+
+/** Durable channel-message admission, routing, and reply state. */
+export interface InboundReceiptRecord {
+  /** Channel adapter that accepted the message. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured channel account that received the message. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider-local message identity. */
+  readonly inboundMessageId: EnterpriseInboundMessageId
+  /** Provider-local sender identity used to recover direct delivery. */
+  readonly senderSubjectId: IdentitySubjectId
+  /** Exact accepted text, retained so admission can survive a process restart. */
+  readonly promptText: string
+  /** Current processing state. */
+  readonly state: InboundReceiptState
+  /** Resolved employee after authorization succeeds. */
+  readonly employeeId?: EmployeeId
+  /** Routed Session after conversation resolution succeeds. */
+  readonly sessionId?: SessionId
+  /** Stable user-message identity selected before Agent admission. */
+  readonly userMessageId?: MessageId
+  /** Committed final reply text for delivery or replay recovery. */
+  readonly replyText?: string
+  /** Stable channel failure classification when processing failed. */
+  readonly failureCode?: string
+  /** Admission time in Unix epoch milliseconds. */
+  readonly createdAt: number
+  /** Last durable transition time in Unix epoch milliseconds. */
+  readonly updatedAt: number
+}
+
+/** Input for admitting one provider message before employee routing. */
+export interface AcceptInboundReceiptInput {
+  /** Channel adapter accepting the provider message. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured account that received the provider message. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider message identity used as the idempotency key. */
+  readonly inboundMessageId: EnterpriseInboundMessageId
+  /** Provider-local sender retained for authorization and reply recovery. */
+  readonly senderSubjectId: IdentitySubjectId
+  /** Exact accepted employee text retained until receipt cleanup. */
+  readonly promptText: string
+}
+
+/** Result of idempotently accepting one provider message. */
+export interface AcceptInboundReceiptResult {
+  /** Whether this operation inserted the durable receipt. */
+  readonly created: boolean
+  /** Current durable state for the exact provider message. */
+  readonly receipt: InboundReceiptRecord
+}
+
+/** Route attached to an accepted receipt before its exact message is queued. */
+export interface RouteInboundReceiptInput {
+  /** Channel adapter that owns the receipt. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured account that owns the receipt. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider message identity selecting the receipt. */
+  readonly inboundMessageId: EnterpriseInboundMessageId
+  /** Active employee authorized from the sender binding. */
+  readonly employeeId: EmployeeId
+  /** Durable channel conversation selected for this message. */
+  readonly sessionId: SessionId
+  /** Stable Harness input identity reserved before Agent admission. */
+  readonly userMessageId: MessageId
+}
+
+/** Completed reply attached to a processing receipt. */
+export interface CompleteInboundReceiptInput {
+  /** Channel adapter that owns the receipt. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured account that owns the receipt. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider message identity selecting the receipt. */
+  readonly inboundMessageId: EnterpriseInboundMessageId
+  /** Exact final employee-visible text committed before delivery. */
+  readonly replyText: string
+}
+
+/** Terminal failure attached to an accepted or processing receipt. */
+export interface FailInboundReceiptInput extends CompleteInboundReceiptInput {
+  /** Stable channel failure classification without sensitive payloads. */
+  readonly failureCode: string
+}
+
+/** Exact durable key shared by every receipt transition. */
+export interface InboundReceiptKey {
+  /** Channel adapter that owns the receipt. */
+  readonly channelId: EnterpriseChannelId
+  /** Configured account that owns the receipt. */
+  readonly channelAccountId: EnterpriseChannelAccountId
+  /** Provider message identity selecting the receipt. */
+  readonly inboundMessageId: EnterpriseInboundMessageId
 }
 
 /** Stable error classifications produced by directory implementations. */
@@ -278,11 +484,136 @@ export abstract class EnterpriseDirectory extends Service {
   abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistantRecord | undefined>
 
   /**
+   * Find one employee's assignment for an administrator-owned profile.
+   * @param employee - authenticated employee identity.
+   * @param profile - bot-selected assistant profile.
+   * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
+   */
+  abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+  /**
+   * Register one pending channel account for an authenticated employee. Each
+   * employee may own at most one account per channel, and an external account
+   * may belong to only one employee.
+   * @param input - employee, channel, account, and secret reference.
+   * @returns the pending durable account.
+   */
+  abstract createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+  /**
+   * Bind provider-side user proof and activate the exact pending account in one transaction.
+   * @param input - pending account owner and provider-authenticated subject.
+   * @returns the active durable account.
+   */
+  abstract activateEmployeeChannelAccount(input: ActivateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>
+
+  /**
+   * Read one employee's account for a channel.
+   * @param channel - owning channel adapter.
+   * @param employee - authenticated employee owner.
+   * @returns the account, or `undefined` when the employee has not configured one.
+   */
+  abstract getEmployeeChannelAccount(channel: EnterpriseChannelId, employee: EmployeeId): Promise<EmployeeChannelAccountRecord | undefined>
+
+  /**
+   * Read one provider account for channel-side routing.
+   * @param channel - owning channel adapter.
+   * @param account - provider account identity.
+   * @returns the account, or `undefined` when it is not configured.
+   */
+  abstract getChannelAccount(
+    channel: EnterpriseChannelId,
+    account: EnterpriseChannelAccountId,
+  ): Promise<EmployeeChannelAccountRecord | undefined>
+
+  /**
+   * List all configured accounts for one channel during runtime recovery.
+   * @param channel - owning channel adapter.
+   * @returns accounts ordered by creation time and employee id.
+   */
+  abstract listEmployeeChannelAccounts(channel: EnterpriseChannelId): Promise<EmployeeChannelAccountRecord[]>
+
+  /**
+   * Remove one employee-owned account. A previously activated account keeps
+   * its historical owner so old conversations cannot be exposed by transfer.
+   * @param channel - owning channel adapter.
+   * @param employee - authenticated employee owner.
+   * @returns the removed account, or `undefined` when absent.
+   */
+  abstract removeEmployeeChannelAccount(
+    channel: EnterpriseChannelId,
+    employee: EmployeeId,
+  ): Promise<EmployeeChannelAccountRecord | undefined>
+
+  /**
    * Prepare authoritative Session ownership before Agent creation.
    * @param input - Session, assignment, and channel identities.
    * @returns a capability for the exact pending reservation.
    */
   abstract reserveSessionOwnership(input: ReserveSessionOwnershipInput): Promise<SessionOwnershipReservation>
+
+  /**
+   * Return an active external-conversation mapping or reserve it together with
+   * authoritative Session ownership. A conflicting provisioning row rejects
+   * instead of exposing an unpublished Session.
+   * @param input - exact channel key, assignment, and new Session identity.
+   * @returns an existing active mapping or a paired publication reservation.
+   */
+  abstract reserveChannelConversation(input: ReserveChannelConversationInput): Promise<ChannelConversationResolution>
+
+  /**
+   * Idempotently admit one provider message before employee routing.
+   * @param input - exact provider key, sender, and text.
+   * @returns whether the receipt was inserted and its current durable state.
+   */
+  abstract acceptInboundReceipt(input: AcceptInboundReceiptInput): Promise<AcceptInboundReceiptResult>
+
+  /**
+   * Attach authorized employee, Session, and stable user-message identities.
+   * Repeating the exact transition is idempotent; disagreement rejects.
+   * @param input - receipt key and resolved route.
+   * @returns the processing receipt.
+   */
+  abstract routeInboundReceipt(input: RouteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+  /**
+   * Record the committed reply before channel delivery.
+   * @param input - receipt key and exact reply text.
+   * @returns the completed receipt.
+   */
+  abstract completeInboundReceipt(input: CompleteInboundReceiptInput): Promise<InboundReceiptRecord>
+
+  /**
+   * Record a terminal processing failure before channel delivery.
+   * @param input - receipt key, stable failure code, and user-facing reply.
+   * @returns the failed receipt.
+   */
+  abstract failInboundReceipt(input: FailInboundReceiptInput): Promise<InboundReceiptRecord>
+
+  /**
+   * Mark a completed or failed receipt delivered. Repeating the transition is idempotent.
+   * @param key - exact durable receipt key.
+   * @returns the replied receipt.
+   */
+  abstract markInboundReceiptReplied(key: InboundReceiptKey): Promise<InboundReceiptRecord>
+
+  /**
+   * Read one receipt by its complete provider key.
+   * @param key - exact durable receipt key.
+   * @returns the receipt, or `undefined` when it was never admitted.
+   */
+  abstract getInboundReceipt(key: InboundReceiptKey): Promise<InboundReceiptRecord | undefined>
+
+  /**
+   * List accepted work and terminal replies still awaiting delivery for one channel account.
+   * @param channelId - owning channel adapter.
+   * @param accountId - configured channel account.
+   * @returns unreplied receipts oldest first.
+   */
+  abstract listPendingInboundReceipts(
+    channelId: EnterpriseChannelId,
+    accountId: EnterpriseChannelAccountId,
+  ): Promise<InboundReceiptRecord[]>
 
   /**
    * Read active Session ownership.

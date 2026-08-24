@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   employeeId,
+  employeeExtensionRevisionId,
+  enterpriseChannelAccountId,
+  enterpriseChannelConversationId,
   enterpriseIdentitySubject,
+  enterpriseInboundMessageId,
   identityProviderId,
   identitySubjectId,
   modelPolicyId,
@@ -9,12 +13,15 @@ import {
 
 describe('enterprise identity values', () => {
   it('keeps internal UUID identities separate from external bindings', () => {
-    expect(employeeId('ed83b194-3855-4ff2-b14a-0b305963ca9b')).toBe('ed83b194-3855-4ff2-b14a-0b305963ca9b')
+    const id = 'ed83b194-3855-4ff2-b14a-0b305963ca9b'
+    expect(employeeId(id)).toBe(id)
+    expect(employeeExtensionRevisionId(id)).toBe(id)
     expect(enterpriseIdentitySubject('corp-oidc', '00u-employee-42')).toEqual({
       providerId: 'corp-oidc',
       subjectId: '00u-employee-42',
     })
     expect(() => employeeId('wecom-user-name')).toThrow(/must be a UUID/)
+    expect(() => employeeExtensionRevisionId('not-a-revision')).toThrow(/must be a UUID/)
   })
 
   it('rejects ambiguous or unbounded binding values', () => {
@@ -22,5 +29,14 @@ describe('enterprise identity values', () => {
     expect(() => identitySubjectId(' employee ')).toThrow(/must be trimmed/)
     expect(() => identitySubjectId('')).toThrow(/non-empty/)
     expect(() => modelPolicyId('')).toThrow(/must match/)
+  })
+
+  it('keeps external channel identities opaque and bounded', () => {
+    expect(enterpriseChannelAccountId('ww-bot-42')).toBe('ww-bot-42')
+    expect(enterpriseChannelConversationId('employee-42')).toBe('employee-42')
+    expect(enterpriseInboundMessageId('message-42')).toBe('message-42')
+    expect(() => enterpriseChannelAccountId(' bot ')).toThrow(/must be trimmed/)
+    expect(() => enterpriseChannelConversationId('')).toThrow(/non-empty/)
+    expect(() => enterpriseInboundMessageId('x'.repeat(513))).toThrow(/at most 512/)
   })
 })

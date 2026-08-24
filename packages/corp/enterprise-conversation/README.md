@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 `ctx.enterpriseConversations` is the only corporate service allowed to create, resume, prompt, cancel, or list employee Sessions. Every method accepts a trusted `EnterprisePrincipal`, resolves authoritative directory ownership, and rejects cross-employee ids before touching an Agent or persisted Session.
 
-Creation reserves ownership first, mounts the ownership-recorded preset in unpublished Agent setup, and commits the reservation at the synchronous publication boundary. Resume requires active ownership and rejects any disagreement between the ownership workspace/preset and the persisted Session header. Service teardown drains the Agent handles it created.
+Creation resolves the ownership-recorded model policy through `ctx.enterpriseModelPolicies`, reserves ownership, mounts the recorded preset with that provider/model selection in unpublished Agent setup, and commits the reservation at the synchronous publication point. Channel resolution atomically reserves the external-conversation binding with Session ownership. `runTurn()` admits a caller-selected durable `MessageId`, correlates the complete logged turn to that exact input, and reuses committed or pending work after retry. Resume requires active ownership and rejects any disagreement between the ownership workspace/preset and the persisted Session header. Service teardown drains the Agent handles it created.
 
 ## Model Experience
 
@@ -24,5 +24,5 @@ The service adds no prompt prefix and therefore does not invalidate the KV cache
 
 ## Known Limitations and Deferred Work
 
-- The first API accepts text follow-ups. Channel-specific attachments, reply delivery, and per-message completion correlation arrive with the Web and WeCom adapters.
-- Model-policy and extension-revision records are preserved in ownership; their runtime providers are delivered in later branches.
+- The first API accepts text follow-ups and returns the last assistant text from the selected completed turn. Channel adapters own attachments, formatting, delivery, and retry policy.
+- Extension-revision records are preserved in ownership; their runtime composition provider is delivered in a later branch.

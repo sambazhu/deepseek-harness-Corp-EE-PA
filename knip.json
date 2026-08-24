@@ -70,6 +70,8 @@
         "jsonrpc-agent/tests/fixtures/subagent/subagent-dsh-sdk/driver.ts",
         "jsonrpc-agent/tests/fixtures/subagent/subagent-dsh-sdk/child-mock-llm.ts",
         "jsonrpc-agent/tests/fixtures/subagent/subagent-dsh-sdk/mock-delegating-llm.ts",
+        "wecom-employee/tests/fixture-conversations.ts",
+        "wecom-employee/tests/fixture-credentials.ts",
         "*/tests/**/*.e2e.ts",
         "*/tests/**/*.snapshot.ts"
       ],
@@ -367,6 +369,16 @@
       ]
     },
     "packages/corp/enterprise-web-auth": {
+      "entry": [
+        "tests/**/*.spec.ts",
+        "tests/**/*.e2e.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ]
+    },
+    "packages/corp/enterprise-wecom-web": {
       "entry": [
         "tests/**/*.spec.ts",
         "tests/**/*.e2e.ts"

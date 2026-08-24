@@ -25,7 +25,7 @@ ACP 和 SDK server 不能提供所需的产品生命周期。ACP 会话归属于
 | `Employee` | 一个不透明的 branded `employeeId`、生命周期状态和非权威展示元数据。外部账号标识永远不成为路径或 Session id。 |
 | `IdentityBinding` | 从永久稳定的 UMS 登录 `data.id` 或企业微信 bot/用户二元组到一个 `employeeId` 的唯一绑定。 |
 | `AssistantProfile` | 管理员拥有的产品 profile，选择一个 Harness preset、一项模型策略、工具策略和渠道展示方式。 |
-| `BotBinding` | 一个已配置的企业微信 AI 机器人及其凭据引用，映射到一个 `AssistantProfile`；凭据始终归管理员所有。 |
+| `EmployeeChannelAccount` | 员工拥有的一个企业微信 AI 机器人及其凭据引用。每名员工在每个渠道最多持有一个账号，由 provider 侧验证激活身份绑定。 |
 | `EmployeeAssistant` | 一名员工到一个 `AssistantProfile` 的分配，包含员工工作区和当前扩展修订。它是逻辑聚合，而不是永久运行的 agent 进程。 |
 | `ConversationBinding` | 一个渠道内会话到一个 Harness `SessionId` 的映射。Web 可以创建多个绑定；企业微信私聊只有一个当前绑定，并可通过明确的新建会话操作轮换。 |
 | `SessionOwnership` | 从 `SessionId` 到 `EmployeeAssistant`、渠道、工作区、preset 和扩展修订的权威映射。每次会话读取、变更、附件、导出、恢复和管理操作都检查该记录。 |
@@ -39,9 +39,9 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 企业代码采用仓库的 Service Definition / Service Provider / Consumer 模式：
 
 - `corp/enterprise-identity` 定义不透明内部 id、外部身份二元组和认证主体值。`corp/enterprise-auth` 定义认证 seam，`corp/enterprise-auth-ums` 实现 UMS password grant，`corp/enterprise-web-auth` 管理不透明的服务端浏览器 Session 和请求守卫。企业微信适配器通过同一目录解析 bot/用户二元组。
-- `corp/enterprise-directory` 定义员工、身份绑定、助理分配和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入 bot 绑定、会话绑定、入站回执、扩展修订和管理员角色。
+- `corp/enterprise-directory` 定义员工、身份绑定、助理分配、员工渠道账号和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入会话绑定、入站回执、扩展修订和管理员角色。
 - `corp/enterprise-conversation` 是唯一可以创建、恢复、输入、取消、列出、检查或导出员工 Session 的消费方。它从受信任的渠道主体派生员工权限，而不接受浏览器载荷中的 `employeeId`。
-- `corp/channel-wecom` 管理官方[企业微信 AI 机器人长连接 SDK](https://github.com/WecomTeam/aibot-node-sdk)、连接健康、帧确认、去重准入、回复传输和渠道错误。
+- `corp/channel-wecom` 管理官方[企业微信 AI 机器人长连接 SDK](https://github.com/WecomTeam/aibot-node-sdk)、员工机器人验证、连接健康、帧确认、去重准入、回复传输和渠道错误。`corp/enterprise-wecom-web` 管理经过认证的员工绑定页面。
 - `corp/employee-extension-market` 投影企业 MCP 和 skill 目录、管理员工安装项和凭据，并在 agent setup 中组合不可变的扩展修订。
 - `corp/enterprise-admin` 向管理员投影目录以及实时 Agent/Session 状态，并管理禁用、停止和分配操作。
 - `bundle/corp-employee-assistant` 组装企业提供方和 Web 界面，同时保持模型适配器、AgentLoop、Session 持久化和沙箱实现可替换。
@@ -62,7 +62,7 @@ Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Sess
 
 ## 会话路由
 
-企业微信适配器认证一个已配置的 bot 连接，将 `(botId, from.userid)` 解析为员工，并在第一阶段只接纳私聊文本消息。它在输入前写入 `InboundReceipt`。重复的已完成帧复用记录的回复状态，重复的运行中帧观察原任务，两条路径都不会再创建用户消息或模型轮次。
+经过认证的员工在 Web 中登记一个个人机器人。目录先预留该员工唯一的企微账号，再写入 secret。账号保持 pending，直到员工在企业微信中私聊机器人并发送短期有效的一次性命令；只有这项 provider 侧证明才会把 `[botId, from.userid]` 绑定到 UMS 认证的 `employeeId`。解除绑定后，bot id 仍保留原员工所有者，避免转移历史会话。适配器随后只接纳私聊文本消息，并在输入前写入 `InboundReceipt`。重复的已完成帧复用记录的回复状态，重复的运行中帧观察原任务，两条路径都不会再创建用户消息或模型轮次。
 
 `EnterpriseConversationService` 解析员工分配和当前企业微信会话，创建或恢复归属 Session，并把消息插入 agent inbox。同一会话按 FIFO 顺序接纳轮次。适配器可以发布渠道进度，但持久化且已提交的 `assistant/message` 是回复权威；重连和重试永远不会把未提交的提供方 chunk 变成第二次回答。
 
@@ -76,7 +76,7 @@ Web 请求携带统一认证主体，通过同一会话服务处理。Web Sessio
 
 运行时可以执行企业目录准入且已有 Harness 适配器支持的每种传输方式。不受支持的目录传输方式保持可见并显示兼容性原因，不能产生不完整安装。市场限制来源，而不是形成逐员工审批队列。
 
-MCP 实例使用由 `employeeId`、目录 id 和安装 id 派生的内部限定身份，使不同员工安装同名 server 时不会触发当前的进程级 `serverName` 冲突。只有该员工的 scope 获得投影后的 `mcp__<serverName>__<tool>` 名称。员工 MCP 凭据位于员工凭据提供方；管理员模型凭据和企业微信 bot 凭据使用独立的存储和访问策略。
+MCP 实例使用由 `employeeId`、目录 id 和安装 id 派生的内部限定身份，使不同员工安装同名 server 时不会触发当前的进程级 `serverName` 冲突。只有该员工的 scope 获得投影后的 `mcp__<serverName>__<tool>` 名称。员工 MCP 凭据和个人企微 bot secret 位于员工拥有的凭据记录；管理员模型凭据使用独立的存储和访问策略。
 
 Skills 遵循相同目录规则。提供方将选定版本落入受管理的员工根目录，挂载关闭默认根目录的 `dsh-skill-filesystem`，并且永远不会把任意项目、Harness home 或用户 home 文件当成员工目录内容。Skill 附件和脚本属于目录版本快照。
 
@@ -92,7 +92,7 @@ Skills 遵循相同目录规则。提供方将选定版本落入受管理的员�
 
 首个提供方在企业部署状态根目录下使用独立的单调 schema SQLite 数据库。它不会向上游 Session 持久化 schema 增加企业表。企业写入使用明确的 provisioning 状态，使崩溃留下可恢复预留，而不是看似已有归属的 Session；启动协调会在接收流量前比对预留、持久化 Session 和实时 agent。
 
-部署配置指定企业统一认证提供方、市场基础 URL 和服务凭据引用、租户根目录、企业数据库、管理员角色映射、企业微信 bot 凭据、presets、模型策略和强化 profile。原始 IP 地址和凭据始终是部署值。进程使用已经验证的专用 Linux 账号和强化 bwrap/systemd 配置运行。
+部署配置指定企业统一认证提供方、市场基础 URL 和服务凭据引用、租户根目录、企业数据库、管理员角色映射、企微渠道 profile、presets、模型策略和强化 profile。员工 bot 凭据只通过经过认证的绑定流程进入。原始 IP 地址和凭据始终是部署值。进程使用已经验证的专用 Linux 账号和强化 bwrap/systemd 配置运行。
 
 ## 交付分支与阶段
 
@@ -129,9 +129,9 @@ Web、企业微信、扩展和管理分支共享已评审的 foundation，并在
 - 一名员工通过企业统一认证 Web 和已绑定的企业微信私聊访问同一个 `EmployeeAssistant`、工作区、profile、模型策略、MCP 安装项和 skills，而两个渠道默认创建不同的 Session。
 - 两名员工不能通过 Web、企业微信、冷持久化或猜测标识，列出、搜索、读取、导出、恢复、输入、取消、附加或管理对方的 Session、工作区、附件、凭据、扩展修订或运行时事件。
 - 重复和重放的企业微信帧只产生一条持久化用户消息和一个模型轮次；重连和 Host 重启保留回执、会话绑定、排队工作和最终回复状态。
-- 企业微信群聊、未绑定用户、已禁用员工、已禁用 Bot 和不一致的 Session 归属记录在创建 agent 或执行命令前失败。Web 认证状态把已禁用员工报告为未认证，而不暴露目录失败。
+- 企业微信群聊、未验证或不匹配的发送者、已禁用员工、连接失败的 bot 和不一致的 Session 归属记录在创建 agent 或执行命令前失败。Web 认证状态把已禁用员工报告为未认证，而不暴露目录失败。
 - 员工无需逐次审批即可安装、禁用、升级和删除企业 `/api/v1/mcps` 与 `/api/v1/skills` 清单中的每项 active 且兼容的记录，但不能安装 registry 候选项、inactive 记录、任意 URL、命令、路径或不支持的传输方式。
-- 两名员工可以同时安装同名 MCP，而不会发生工具名称冲突或跨员工工具可见性；员工凭据、管理员模型凭据和企业微信 bot 凭据不会跨越各自存储，也不会进入模型可见参数。
+- 两名员工可以同时安装同名 MCP，而不会发生工具名称冲突或跨员工工具可见性；员工 MCP 与 bot secret 和管理员模型凭据不会跨越各自存储，也不会进入模型可见参数。
 - 管理员可以查看已定义的员工助理状态和健康字段，并执行限定范围的停止、禁用、分配和绑定操作；仅有状态访问权不会暴露会话内容。
 - 只有管理员授权操作可以写入模型提供方配置和凭据，员工界面不能暴露或修改现有个人 Models 配置平面。
 - 单元与集成测试覆盖身份绑定、归属执行、预留回滚、去重竞态、扩展修订组合、目录失败和重启协调。产品可见的 Web、企业微信、授权和扩展失败具有组装后的无密钥快照；GUI 变更包含浏览器 e2e 覆盖和规定的真实流程 GIF。

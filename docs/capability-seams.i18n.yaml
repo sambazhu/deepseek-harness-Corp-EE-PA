@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/capability-seams.md
-capability-seams.md: eb24547c7add5dc249ddcd9fdbd0014764a2d0c7
-capability-seams.zh.md: 45a0f8dc8b5d652f805669b23099e57afd255b92
+capability-seams.md: d836625a5f941084a5088740f66d1dcbba7c8080
+capability-seams.zh.md: 5140e1fcb6366373cf0e9022ad851d3aff46cbb1

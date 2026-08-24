@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-SQLite provider for `ctx.enterpriseDirectory`. It owns a separate monotonic-schema database, validates its application identity before use, enables foreign keys and durable journaling, derives each assignment workspace as `<tenantRoot>/<employeeId>/workspace`, and records ownership through `provisioning → active` compare-and-set transitions.
+SQLite provider for `ctx.enterpriseDirectory`. Schema version 3 owns a separate monotonic-schema database, validates its application identity before use, enables foreign keys and durable journaling, records one employee account per channel and permanent ownership after activation, derives each assignment workspace as `<tenantRoot>/<employeeId>/workspace`, atomically publishes channel bindings with Session ownership, and records inbound message processing through durable receipt transitions.
 
 Startup reconciliation deletes only unpublished reservations with no materialized Session. If a pending reservation already has durable Session data, startup fails for operator reconciliation instead of guessing whether ownership committed.
 
