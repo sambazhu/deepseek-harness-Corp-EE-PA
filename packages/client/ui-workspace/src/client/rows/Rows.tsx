@@ -379,6 +379,8 @@ export function SessionNodeItem({ node, currentId, now, onOpen, onRename, onFork
   const row = node
   const title = displayTitle(node, t)
   const selected = node.id === currentId
+  const readOnly = node.inputMode === 'read-only'
+  const activeDrag = readOnly ? undefined : drag
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
   const showStatus = primaryStatus.state !== 'done' || row.completed
@@ -398,34 +400,34 @@ export function SessionNodeItem({ node, currentId, now, onOpen, onRename, onFork
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
         flat && !showStatus && css.flatSessionRowWithoutStatus,
-        drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
+        activeDrag?.marker === 'before' && css.dropBefore, activeDrag?.marker === 'after' && css.dropAfter,
       )}
       role="treeitem"
       aria-selected={selected}
       onClick={() => { onOpen(node.id) }}
-      draggable={drag !== undefined}
-      onDragStart={drag === undefined
+      draggable={activeDrag !== undefined}
+      onDragStart={activeDrag === undefined
         ? undefined
         : (e) => {
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', node.id)
-          drag.start()
+          activeDrag.start()
         }}
-      onDragEnd={drag?.end}
-      onDragOver={drag === undefined
+      onDragEnd={activeDrag?.end}
+      onDragOver={activeDrag === undefined
         ? undefined
         : (e) => {
-          if (!drag.active) return
+          if (!activeDrag.active) return
           e.preventDefault()
           e.dataTransfer.dropEffect = 'move'
-          drag.hover(rowHalf(e))
+          activeDrag.hover(rowHalf(e))
         }}
-      onDrop={drag === undefined
+      onDrop={activeDrag === undefined
         ? undefined
         : (e) => {
-          if (!drag.active) return
+          if (!activeDrag.active) return
           e.preventDefault()
-          drag.drop(rowHalf(e))
+          activeDrag.drop(rowHalf(e))
         }}
     >
       {/* Pending interaction and own or descendant activity outrank the
@@ -437,12 +439,13 @@ export function SessionNodeItem({ node, currentId, now, onOpen, onRename, onFork
         </span>
       )}
       <span className={css.title}>{title}</span>
+      {node.channelId === 'wecom' && <span className={css.channelBadge}>{t('channel.wecom')}</span>}
       {/* A blank New Session row is a provisional placeholder: nothing has
           happened in it yet, so a "now" timestamp and the row verbs
           (rename/fork/archive) would all act on content that does not
           exist — both trailing cells stay off until the first prompt. */}
       {!row.blank && <span className={css.time}>{timeLabel(row.updatedAt, now, t)}</span>}
-      {!row.blank && (
+      {!row.blank && !readOnly && (
         <span className={css.rowActions}>
           <Menu
             open={menuOpen}
@@ -475,7 +478,7 @@ export function SessionNodeItem({ node, currentId, now, onOpen, onRename, onFork
     <HoverCard
       anchor={ownRow}
       content={<SessionHoverContent node={node} now={now} t={t} />}
-      disabled={menuOpen || drag?.active === true}
+      disabled={menuOpen || activeDrag?.active === true}
       copyText={row.blank ? undefined : row.title}
       copyLabel={t('copy')}
       copiedLabel={t('hover.copied')}

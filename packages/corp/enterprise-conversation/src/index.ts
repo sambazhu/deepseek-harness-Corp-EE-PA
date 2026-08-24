@@ -30,6 +30,8 @@ export interface CreateEnterpriseConversationInput {
   readonly employeeAssistantId: EmployeeAssistantId
   /** Channel creating the distinct conversation. */
   readonly channelId: EnterpriseChannelId
+  /** Caller-preallocated Session identity used for idempotent browser retries. */
+  readonly sessionId?: SessionId
 }
 
 /** Accepted conversation identity and immutable ownership snapshot. */
@@ -230,7 +232,17 @@ export class EnterpriseConversationService extends Service {
     if (assistant.employeeId !== principal.employeeId) {
       throw new EnterpriseDirectoryError('ownership-mismatch', 'employee assistant is not owned by the authenticated employee')
     }
-    const sessionId = SessionId(randomUUID())
+    const sessionId = input.sessionId ?? SessionId(randomUUID())
+    const existing = await this.ctx.enterpriseDirectory.getSessionOwnership(sessionId)
+    if (existing !== undefined) {
+      if (existing.employeeId !== principal.employeeId
+        || existing.employeeAssistantId !== input.employeeAssistantId
+        || existing.channelId !== input.channelId) {
+        throw new EnterpriseDirectoryError('conflict', `enterprise Session "${sessionId}" already has different ownership`)
+      }
+      await this.liveAgent(principal, sessionId)
+      return Object.freeze({ sessionId, ownership: existing })
+    }
     const reservation = await this.ctx.enterpriseDirectory.reserveSessionOwnership({
       sessionId,
       employeeAssistantId: input.employeeAssistantId,

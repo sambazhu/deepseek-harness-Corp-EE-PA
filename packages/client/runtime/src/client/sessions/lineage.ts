@@ -24,6 +24,10 @@ export interface SessionListEntry {
   parentSessionId?: SessionId
   /** Coarse durable origin for navigation filtering; not a continuation capability. */
   origin?: 'subagent'
+  /** Deployment-defined conversation channel, when supplied by the Host. */
+  channelId?: string
+  /** Whether this client surface may submit input to the conversation. */
+  inputMode?: 'read-only'
   cwd?: string
   /** Agent preset the session's agent was composed from (summary passthrough). */
   agentPreset?: string

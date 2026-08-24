@@ -7,6 +7,7 @@ import EnterpriseAuthenticationProvider, {
   type EnterpriseAuthenticationGrant,
   type EnterprisePasswordCredentials,
 } from '@deepseek-ai/dsh-enterprise-auth'
+import { EnterpriseDirectoryError } from '@deepseek-ai/dsh-enterprise-directory'
 import SqliteEnterpriseDirectory from '@deepseek-ai/dsh-enterprise-directory-sqlite'
 import { enterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
 import EnterpriseWebSessionService, { type Config } from '@deepseek-ai/dsh-enterprise-web-auth'
@@ -135,8 +136,9 @@ describe('enterprise Web authentication', () => {
     const firstCookie = firstLogin.headers.get('set-cookie')?.split(';', 1)[0]
     expect(firstCookie).toMatch(/^dsh_corp_session=/u)
     const firstSession = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: firstCookie! } })
-    const first = await firstSession.json() as { authenticated: boolean; employeeId: string }
+    const first = await firstSession.json() as { authenticated: boolean; employeeId: string; displayName?: string }
     expect(first.authenticated).toBe(true)
+    expect(first.displayName).toBe('Employee U')
     const activePage = await fetch(`${baseURL}/corp/login`, { redirect: 'manual', headers: { cookie: firstCookie! } })
     expect(activePage.status).toBe(303)
     expect(activePage.headers.get('location')).toBe('/')
@@ -188,6 +190,8 @@ describe('enterprise Web authentication', () => {
     const { ctx, baseURL, auth } = await application()
     const login = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
     const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
+    const apiLogin = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const apiCookie = apiLogin.headers.get('set-cookie')?.split(';', 1)[0]
     const session = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: cookie! } })
     const principal = await session.json() as { employeeId: Parameters<typeof ctx.enterpriseDirectory.setEmployeeStatus>[0] }
     await ctx.enterpriseDirectory.setEmployeeStatus(principal.employeeId, 'disabled')
@@ -195,9 +199,9 @@ describe('enterprise Web authentication', () => {
     const revokedSession = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: cookie! } })
     expect(revokedSession.status).toBe(401)
     await expect(revokedSession.json()).resolves.toEqual({ authenticated: false })
-    const rejectedApi = await fetch(`${baseURL}/api/session.list`, { headers: { cookie: cookie! } })
+    const rejectedApi = await fetch(`${baseURL}/api/session.list`, { headers: { cookie: apiCookie! } })
     expect(rejectedApi.status).toBe(401)
-    expect(auth.logoutCount).toBe(1)
+    expect(auth.logoutCount).toBe(2)
   })
 
   it('rejects malformed login requests and preserves each safe failure dialect', async () => {
@@ -238,7 +242,11 @@ describe('enterprise Web authentication', () => {
     expect((await fetch(`${defaultApp.baseURL}/corp/auth/session`, {
       headers: { cookie: expiredCookie! },
     })).status).toBe(401)
-    expect((await fetch(`${defaultApp.baseURL}/corp/auth/login`, form('employee-u', 'no-display'))).status).toBe(303)
+    const noDisplayLogin = await fetch(`${defaultApp.baseURL}/corp/auth/login`, form('employee-u', 'no-display'))
+    expect(noDisplayLogin.status).toBe(303)
+    const noDisplayCookie = noDisplayLogin.headers.get('set-cookie')?.split(';', 1)[0]
+    await expect(fetch(`${defaultApp.baseURL}/corp/auth/session`, { headers: { cookie: noDisplayCookie! } })
+      .then(response => response.json())).resolves.not.toHaveProperty('displayName')
 
     const strict = await application({ provisionUnknownEmployees: false, sessionMaxAgeSeconds: 600, secureCookie: false })
     const employee = await strict.ctx.enterpriseDirectory.createEmployee()
@@ -283,5 +291,19 @@ describe('enterprise Web authentication', () => {
     const secondCookie = secondLogin.headers.get('set-cookie')?.split(';', 1)[0]
     vi.spyOn(ctx.enterpriseDirectory, 'resolvePrincipal').mockRejectedValueOnce(new Error('directory unavailable'))
     expect((await fetch(`${baseURL}/api/session.list`, { headers: { cookie: secondCookie! } })).status).toBe(401)
+
+    const thirdLogin = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const thirdCookie = thirdLogin.headers.get('set-cookie')?.split(';', 1)[0]
+    vi.spyOn(ctx.enterpriseDirectory, 'resolvePrincipal').mockRejectedValueOnce(
+      new EnterpriseDirectoryError('not-found', 'directory record disappeared'),
+    )
+    expect((await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: thirdCookie! } })).status).toBe(400)
+
+    const fourthLogin = await fetch(`${baseURL}/corp/auth/login`, form('employee-u', 'good'))
+    const fourthCookie = fourthLogin.headers.get('set-cookie')?.split(';', 1)[0]
+    vi.spyOn(ctx.enterpriseDirectory, 'resolvePrincipal').mockRejectedValueOnce(
+      new EnterpriseDirectoryError('not-found', 'directory record disappeared'),
+    )
+    expect((await fetch(`${baseURL}/api/session.list`, { headers: { cookie: fourthCookie! } })).status).toBe(401)
   })
 })

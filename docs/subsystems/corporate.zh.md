@@ -16,7 +16,11 @@
 
 `ctx.enterpriseWebSessions` 管理进程内不透明浏览器 Session，并在产品路由运行前守卫 HTTP 与 upgrade 分发。启用自动建档时，首次 UMS 登录会原子创建内部员工及身份绑定；以后使用同一 UMS id 登录均解析为同一个 `employeeId`。每次受守卫请求都会重新检查目录 principal 仍处于 active 状态；认证状态端点把不存在、过期或已撤销的登录报告为 HTTP 401。
 
-本认证切片不会使现有个人版 `/api` 自动具备员工资源授权。集中式部署成为生产多租户入口前，企业 Web 会话网关必须替换这些方法。
+`ctx.enterpriseWebWorkbench` 把原 Web 主界面保留为员工工作台，并为 HTTP、Typert interceptor 和 WebSocket 连接解析同一个经过认证的员工 API 视图。该视图只列出归属当前 `employeeId` 的 Session、搜索结果、工作区、附件、导出和事件；Host 文件、设置、凭据、模型配置和未明确开放的远程扩展 API 对员工不可用。
+
+Web 新会话通过 `ctx.enterpriseConversations` 创建并记录 `channelId=web`，因此复用企业 profile、模型策略、workspace 和恢复检查。会话列表同时投影该员工的 Web 与企微 Session。企微 Session 在 Web 中可以读取历史，但输入、取消、重命名、分叉、归档和交互应答会被服务端拒绝；客户端的只读标记只负责呈现，不能替代服务端授权。
+
+`dsh-enterprise-web-shell` 在原 Web frame 顶部显示 UMS 登录 grant 返回的员工姓名，并链接企微机器人绑定页和退出操作。部门信息不参与授权，后续由 UMS 目录同步补充展示。
 
 ## 目录记录
 
@@ -149,7 +153,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:144`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:146`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -409,9 +413,24 @@ In-memory Web login sessions backed by UMS grants and directory principals.
  * @throws {@link EnterpriseDirectoryError} when the bound employee is disabled.
  */
 async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
+
+/**
+ * Resolve one browser login and its provider-supplied display label.
+ * @param cookieHeader - raw Cookie header from the request.
+ * @returns the active principal and optional display label, or `undefined` when unauthenticated.
+ */
+async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined>
 ```
 
-Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:123`](../../packages/corp/enterprise-web-auth/src/index.ts)
+
+<a id="ctxenterprisewebworkbench--enterprisewebworkbenchservice"></a>
+
+### `ctx.enterpriseWebWorkbench` — `EnterpriseWebWorkbenchService`
+
+Installs employee identity, ownership, and administrator-policy checks on the standard browser API.
+
+Source: [`packages/corp/enterprise-web-workbench/src/index.ts:85`](../../packages/corp/enterprise-web-workbench/src/index.ts)
 
 <a id="ctxenterprisewecomchannels--enterprisewecomchannels"></a>
 

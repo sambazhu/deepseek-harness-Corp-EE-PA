@@ -76,6 +76,12 @@ async function acceptedSocket(downlinks: WebSocketDownlinks): Promise<WebSocket>
 }
 
 describe('WebSocket downlinks', () => {
+  it('requires a default API when a direct embedder does not pass one', () => {
+    const downlinks = new WebSocketDownlinks()
+    expect(() => { downlinks.handleMux({} as never, {} as never, Buffer.alloc(0)) }).toThrow('API was not provided')
+    expect(() => { downlinks.handleHost({} as never, {} as never, Buffer.alloc(0)) }).toThrow('API was not provided')
+  })
+
   it('carries mux and host over independent downstream sockets and cancels each source on close', async () => {
     let muxAborted = false
     let hostAborted = false

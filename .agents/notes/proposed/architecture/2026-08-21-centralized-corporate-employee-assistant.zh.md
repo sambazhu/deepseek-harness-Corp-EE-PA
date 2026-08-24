@@ -16,7 +16,7 @@ ACP 和 SDK server 不能提供所需的产品生命周期。ACP 会话归属于
 
 在独立的 `packages/corp/` 插件中增加企业控制面。Web 和企业微信作为同一员工会话服务之上的渠道适配器；两个适配器都不能直接驱动 `ctx.agents`、`ctx.sessions`、API Proxy、MCP 插件或文件系统 skill 根目录。企业包复用现有 Agent、Session、preset、tool、skill、MCP、设置、凭据、工作区和沙箱扩展点，不修改 `agent-loop`。
 
-首个部署是在一个 Linux Host 进程中使用 SQLite 持久化企业状态。其标识和归属记录不假设只有一个进程，以便后续多进程部署无需修改渠道或员工身份即可增加租约。高可用、企业微信群聊、员工任意提供扩展来源以及 Web/企业微信共享会话历史不属于首个实现。
+首个部署是在一个 Linux Host 进程中使用 SQLite 持久化企业状态。其标识和归属记录不假设只有一个进程，以便后续多进程部署无需修改渠道或员工身份即可增加租约。高可用、企业微信群聊、员工任意提供扩展来源以及 Web 对企微会话的写入不属于首个实现。
 
 ## 产品身份
 
@@ -40,7 +40,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 - `corp/enterprise-identity` 定义不透明内部 id、外部身份二元组和认证主体值。`corp/enterprise-auth` 定义认证 seam，`corp/enterprise-auth-ums` 实现 UMS password grant，`corp/enterprise-web-auth` 管理不透明的服务端浏览器 Session 和请求守卫。企业微信适配器通过同一目录解析 bot/用户二元组。
 - `corp/enterprise-directory` 定义员工、身份绑定、助理分配、员工渠道账号和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入会话绑定、入站回执、扩展修订和管理员角色。
-- `corp/enterprise-conversation` 是唯一可以创建、恢复、输入、取消、列出、检查或导出员工 Session 的消费方。它从受信任的渠道主体派生员工权限，而不接受浏览器载荷中的 `employeeId`。
+- `corp/enterprise-conversation` 是唯一可以创建、恢复、输入、取消或列出员工 Session 的 Agent 消费方。`corp/enterprise-web-workbench` 从服务端 Web Session 派生员工 API 视图，在 HTTP、Typert interceptor 和 WebSocket 事件流上应用同一归属检查，并把 Web 创建委托给企业会话服务。`corp/enterprise-web-shell` 在原 Web 主界面提供员工身份、企微绑定和退出入口。
 - `corp/channel-wecom` 管理官方[企业微信 AI 机器人长连接 SDK](https://github.com/WecomTeam/aibot-node-sdk)、员工机器人验证、连接健康、帧确认、去重准入、回复传输和渠道错误。`corp/enterprise-wecom-web` 管理经过认证的员工绑定页面。
 - `corp/employee-extension-market` 投影企业 MCP 和 skill 目录、管理员工安装项和凭据，并在 agent setup 中组合不可变的扩展修订。
 - `corp/enterprise-admin` 向管理员投影目录以及实时 Agent/Session 状态，并管理禁用、停止和分配操作。
@@ -58,7 +58,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 Web 网关把员工账号和密码直接提交到配置的 UMS 部署。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在服务端登录 grant 内，第一版仅用于退出；token 刷新和 OA 浏览器登录延后。企业网络中的 UMS 同时存在带前缀的网关端点和无前缀的直连节点端点，因此部署可以选择网关基础 URL 或完整的 token/logout 端点对，无需修改代码或增加代理。在稳定映射表交付前，UMS 错误保留原始错误码和消息。
 
-Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。进程内不透明 cookie Session 在 HTTP 和 upgrade 分发前执行守卫，并在每次请求时重新检查员工仍为 active。认证本身不会使现有个人版 `/api` 具备员工资源授权；生产员工访问前必须由企业会话网关替换该界面。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能看到获分配 `AssistantProfile` 所允许的 profile 和模型选项。
+Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。进程内不透明 cookie Session 在 HTTP 和 upgrade 分发前执行守卫，并在每次请求时重新检查员工仍为 active。连接层允许一个部署插件为每项 HTTP、Typert interceptor 和 WebSocket 请求选择 `ApiProxy` 视图；企业工作台使用该扩展点过滤 Session、搜索、工作区、附件、导出和事件，并拒绝员工访问 Host 文件、设置、凭据和模型配置。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能使用获分配 `AssistantProfile` 的 preset 和模型策略。
 
 ## 会话路由
 
@@ -66,7 +66,7 @@ Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Sess
 
 `EnterpriseConversationService` 解析员工分配和当前企业微信会话，创建或恢复归属 Session，并把消息插入 agent inbox。同一会话按 FIFO 顺序接纳轮次。适配器可以发布渠道进度，但持久化且已提交的 `assistant/message` 是回复权威；重连和重试永远不会把未提交的提供方 chunk 变成第二次回答。
 
-Web 请求携带统一认证主体，通过同一会话服务处理。Web Session 与当前企业微信 Session 默认分离，因此两个渠道同时输入不会交错写入同一份 transcript。单独的明确转接功能可以为一个已有且归属正确的企业微信 Session 创建 Web 绑定，但隐式跨渠道共享 Session 不属于本提案。
+Web 请求携带统一认证主体，通过同一会话服务处理。Web Session 与当前企业微信 Session 默认分离，因此两个渠道同时输入不会交错写入同一份 transcript。员工的 Web 会话列表投影两个渠道的归属 Session；企微 Session 在 Web 中可以查看历史但不能输入、取消、重命名、分叉、归档或回答交互请求。Web 输入始终进入 `channelId=web` 的 Session。
 
 ## 企业扩展目录
 
@@ -99,7 +99,7 @@ Skills 遵循相同目录规则。提供方将选定版本落入受管理的员�
 开发遵循[企业 fork 上游集成决策](../../implemented/process/2026-08-20-corporate-fork-upstream-integration.md)：产品代码绝不在 `corp/integration` 上开发，每次活体验证均指向准确的集成 OID。
 
 1. `feat/corp-platform-foundation` 增加 branded 企业身份、SQLite 目录、归属预留、会话服务和非 Web 服务测试。
-2. `feat/corp-web-ums-password-auth` 首先增加 UMS 密码认证、稳定 subject 绑定和受守卫的服务端 Web 登录 Session；同一交付阶段随后增加员工归属的 Web 工作区和 Session、员工/管理员 API 授权以及员工安全的设置界面，全部完成后才允许生产暴露。
+2. `feat/corp-web-ums-password-auth` 增加 UMS 密码认证、稳定 subject 绑定和受守卫的服务端 Web 登录 Session；`feat/corp-web-workbench-authz` 在其后增加员工归属的原 Web 工作台、跨渠道会话列表、员工 API 授权以及管理员管理的设置和模型界面。
 3. `feat/wecom-channel` 增加一个或多个私聊 Bot 连接、持久化回执、排队、回复、重连处理和渠道诊断。
 4. `feat/employee-extension-market` 增加内部 MCP/skill 目录、员工安装项、凭据引用、版本化 scope 组合和健康投影。
 5. `feat/corp-admin-console` 增加员工、分配、agent 状态、Session 状态、扩展健康和运维操作，并且不依赖会话内容访问。
@@ -126,7 +126,7 @@ Web、企业微信、扩展和管理分支共享已评审的 foundation，并在
 
 ## 验收标准
 
-- 一名员工通过企业统一认证 Web 和已绑定的企业微信私聊访问同一个 `EmployeeAssistant`、工作区、profile、模型策略、MCP 安装项和 skills，而两个渠道默认创建不同的 Session。
+- 一名员工通过企业统一认证 Web 和已绑定的企业微信私聊访问同一个 `EmployeeAssistant`、工作区、profile、模型策略、MCP 安装项和 skills，而两个渠道默认创建不同的 Session；Web 列表可以读取企微历史但不能向企微 Session 写入。
 - 两名员工不能通过 Web、企业微信、冷持久化或猜测标识，列出、搜索、读取、导出、恢复、输入、取消、附加或管理对方的 Session、工作区、附件、凭据、扩展修订或运行时事件。
 - 重复和重放的企业微信帧只产生一条持久化用户消息和一个模型轮次；重连和 Host 重启保留回执、会话绑定、排队工作和最终回复状态。
 - 企业微信群聊、未验证或不匹配的发送者、已禁用员工、连接失败的 bot 和不一致的 Session 归属记录在创建 agent 或执行命令前失败。Web 认证状态把已禁用员工报告为未认证，而不暴露目录失败。

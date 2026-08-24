@@ -6,6 +6,7 @@ import {
   clientRequestSchema,
   RpcId,
   type ClientRequest,
+  type ApiProxy,
   type RpcError,
   type RpcErrorDetailsMap,
   type RpcId as RpcIdType,
@@ -15,6 +16,8 @@ import { bridge, type FetchHandler } from './http-bridge.ts'
 import { isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
 import type {
+  ConnectionApiScope,
+  ConnectionApiScopeResolver,
   ConnectionRpcEndpointMatcher,
   ConnectionRpcHandler,
   ConnectionRpcHandlerOptions,
@@ -28,7 +31,7 @@ const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 
 interface ConnectionRpcInterceptor {
   readonly matches: ConnectionRpcEndpointMatcher
-  readonly fetchHandler: FetchHandler
+  readonly handler: ConnectionRpcHandler
   readonly options: ConnectionRpcHandlerOptions
 }
 
@@ -42,6 +45,8 @@ declare module '@deepseek-ai/cordis' {
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
+  private scopeResolver: ConnectionApiScopeResolver | undefined
+  private scopeRegistration: object | undefined
 
   /**
    * Provide the Host half over the active HTTP server.
@@ -59,6 +64,55 @@ export class HostConnectionService extends Service implements HostConnectionHand
       handle: (channel, handler, options) => this.register(owner, channel, handler, options),
       intercept: (channel, matches, handler, options) =>
         this.registerInterceptor(owner, channel, matches, handler, options),
+    }
+  }
+
+  /** Request-scoped API registry owned by the Context reading this service. */
+  get apiScope(): HostConnectionHandle['apiScope'] {
+    const owner = this.ctx
+    return {
+      use: (resolver) => {
+        if (this.scopeRegistration !== undefined) throw new Error('connection: shared browser API already has a request scope resolver')
+        const registration = {}
+        this.scopeRegistration = registration
+        let stop: () => void | Promise<void>
+        try {
+          stop = owner.effect(() => {
+            this.scopeResolver = resolver
+            return () => {
+              if (this.scopeRegistration === registration) {
+                this.scopeRegistration = undefined
+                this.scopeResolver = undefined
+              }
+            }
+          }, 'client-connection: request-scoped browser API')
+        } catch (error) {
+          this.scopeRegistration = undefined
+          throw error
+        }
+        return async () => {
+          if (this.scopeRegistration === registration) {
+            this.scopeRegistration = undefined
+            this.scopeResolver = undefined
+          }
+          await stop()
+        }
+      },
+    }
+  }
+
+  /**
+   * Resolve the API visible to one HTTP or WebSocket request.
+   * @param request - authenticated transport request.
+   * @param api - deployment's unscoped API implementation.
+   * @returns the selected request scope, or an unrestricted default when no provider is installed.
+   */
+  async resolveApiScope(request: Request, api: ApiProxy): Promise<ConnectionApiScope> {
+    const resolver = this.scopeResolver
+    if (resolver !== undefined) return resolver(request, api)
+    return {
+      api,
+      authorizeInterceptor: () => Promise.resolve(undefined),
     }
   }
 
@@ -82,7 +136,19 @@ export class HostConnectionService extends Service implements HostConnectionHand
         if (interceptor.options.authority === 'loopback' && !isTrustedApiRequest(request, [])) {
           return Promise.resolve(new Response('forbidden', { status: 403 }))
         }
-        return interceptor.fetchHandler.fetch(request)
+        return rpcFetchHandler(channel, async (claimedEndpoint, payload, signal) => {
+          const api = this.ctx.get('apiProxy')
+          if (api === undefined) {
+            return {
+              ok: false,
+              error: { code: 'internal', message: 'API Proxy is unavailable', details: {} },
+            }
+          }
+          const scope = await this.resolveApiScope(request, api)
+          const rejection = await scope.authorizeInterceptor(claimedEndpoint, payload, signal)
+          if (rejection !== undefined) return rejection
+          return interceptor.handler(claimedEndpoint, payload, signal)
+        }).fetch(request)
       },
     }
   }
@@ -126,7 +192,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
     const interceptor: ConnectionRpcInterceptor = {
       matches,
-      fetchHandler: rpcFetchHandler(channel, handler),
+      handler,
       options,
     }
     return owner.effect(() => {

@@ -234,6 +234,25 @@ describe('enterprise conversation service', () => {
     expect(runtime.cancels).toEqual([conversation.sessionId])
   })
 
+  it('honors a browser-preallocated Session id and makes a completed retry idempotent', async () => {
+    const { ctx, runtime, principal, assistant } = await setup()
+    const sessionId = SessionId('55555555-5555-4555-8555-555555555555')
+    const input = {
+      employeeAssistantId: assistant.id,
+      channelId: enterpriseChannelId('web'),
+      sessionId,
+    }
+    const first = await ctx.enterpriseConversations.create(principal, input)
+    const retried = await ctx.enterpriseConversations.create(principal, input)
+    expect(first.sessionId).toBe(sessionId)
+    expect(retried).toEqual(first)
+    expect(runtime.headers.size).toBe(1)
+    await expect(ctx.enterpriseConversations.create(principal, {
+      ...input,
+      channelId: enterpriseChannelId('wecom'),
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('rejects cross-employee assignment and Session access before driving an Agent', async () => {
     const { ctx, runtime, principal, assistant } = await setup()
     const other = await secondPrincipal(ctx)

@@ -16,7 +16,11 @@ Source: [`packages/corp`](../../packages/corp)
 
 `ctx.enterpriseWebSessions` owns process-local opaque browser sessions and guards HTTP and upgrade dispatch before product routes run. A first successful UMS login atomically provisions the internal employee and identity binding when enabled; subsequent logins with the same UMS id resolve the same `employeeId`. Every guarded request rechecks that the directory principal remains active, and the authentication-status endpoint reports an absent, expired, or revoked login as HTTP 401.
 
-This authentication slice does not make the existing personal `/api` employee-resource-aware. The corporate Web conversation gateway must replace those methods before the centralized deployment becomes a production multi-tenant endpoint.
+`ctx.enterpriseWebWorkbench` retains the standard Web UI as the employee workbench and resolves one authenticated employee API view for HTTP, Typert-interceptor, and WebSocket connections. That view exposes only Sessions, search results, workspaces, attachments, exports, and events owned by the current `employeeId`; Host files, settings, credentials, model configuration, and remote extension APIs not explicitly admitted are unavailable to employees.
+
+New Web conversations are created through `ctx.enterpriseConversations` with `channelId=web`, so they reuse the corporate profile, model policy, workspace, and resume checks. The Session list projects both Web and WeCom Sessions owned by the employee. A WeCom Session is history-readable in Web, while prompt, cancel, rename, fork, archive, and interaction-response operations are rejected server-side; the client read-only marker is presentation and never substitutes for Host authorization.
+
+`dsh-enterprise-web-shell` shows the employee name returned by the UMS login grant in the standard Web frame and links WeCom bot binding and logout. Department fields do not grant authority and are deferred to UMS directory synchronization for display.
 
 ## Directory records
 
@@ -149,7 +153,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:144`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:146`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -409,9 +413,24 @@ In-memory Web login sessions backed by UMS grants and directory principals.
  * @throws {@link EnterpriseDirectoryError} when the bound employee is disabled.
  */
 async resolve(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined>
+
+/**
+ * Resolve one browser login and its provider-supplied display label.
+ * @param cookieHeader - raw Cookie header from the request.
+ * @returns the active principal and optional display label, or `undefined` when unauthenticated.
+ */
+async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined>
 ```
 
-Source: [`packages/corp/enterprise-web-auth/src/index.ts:115`](../../packages/corp/enterprise-web-auth/src/index.ts)
+Source: [`packages/corp/enterprise-web-auth/src/index.ts:123`](../../packages/corp/enterprise-web-auth/src/index.ts)
+
+<a id="ctxenterprisewebworkbench--enterprisewebworkbenchservice"></a>
+
+### `ctx.enterpriseWebWorkbench` — `EnterpriseWebWorkbenchService`
+
+Installs employee identity, ownership, and administrator-policy checks on the standard browser API.
+
+Source: [`packages/corp/enterprise-web-workbench/src/index.ts:85`](../../packages/corp/enterprise-web-workbench/src/index.ts)
 
 <a id="ctxenterprisewecomchannels--enterprisewecomchannels"></a>
 

@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../client/connection/tsconfig.host.json" },
+    { "path": "../enterprise-conversation" },
+    { "path": "../enterprise-directory" },
+    { "path": "../enterprise-identity" },
+    { "path": "../enterprise-web-auth" },
+    { "path": "../../host/apiproxy" },
+    { "path": "../../runtime-diagnostics/invariants" },
+    { "path": "../../core/session" },
+    { "path": "../../workspace/workspace" }
+  ]
+}

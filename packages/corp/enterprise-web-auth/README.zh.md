@@ -6,7 +6,7 @@
 
 `provisionUnknownEmployees` 默认为 `true`，首次登录时以原子事务创建内部员工及 UMS 身份绑定。`sessionMaxAgeSeconds` 默认为 28800，并受 UMS grant 到期时间限制。`secureCookie` 为便于 UAT 直接使用 HTTP 而默认 `false`，生产 HTTPS 终止后必须启用。
 
-HTTP guard 将未认证页面请求重定向到 `/corp/login`，并对 `/api` 返回 `authentication-required`。登录不存在、过期或被目录撤销时，`/corp/auth/session` 返回 HTTP 401 和 `authenticated: false`。静态前端和插件工件保持公开。upgrade 请求只有在当前登录有效时才进入 route 分发。
+HTTP guard 将未认证页面请求重定向到 `/corp/login`，并对 `/api` 返回 `authentication-required`。登录不存在、过期或被目录撤销时，`/corp/auth/session` 返回 HTTP 401 和 `authenticated: false`；认证成功的响应包含内部员工 id、角色和可选的 UMS 显示姓名，但绝不包含 UMS token。静态前端和插件工件保持公开。upgrade 请求只有在当前登录有效时才进入 route 分发。
 
 ## Model Experience
 
@@ -19,5 +19,5 @@ HTTP guard 将未认证页面请求重定向到 `/corp/login`，并对 `/api` �
 ## Known Limitations and Deferred Work
 
 - 登录会话位于进程内，Host 重启后失效。
-- 认证会保护现有 Web 载体，但登录后的个人 `/api` 方法尚未按员工资源授权。向员工提供生产多租户入口前，企业 Web 会话网关必须替换这些方法。
+- 登录 Session 仍为进程内状态，不在水平扩展的 Host 进程之间共享。
 - 在配置稳定映射前，UMS 错误使用原始错误码和消息展示。

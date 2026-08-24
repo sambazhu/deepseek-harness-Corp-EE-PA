@@ -22,6 +22,10 @@ export interface SessionNode {
   title: string
   /** The provisional blank session (renderer shows the localized New Session title). */
   blank: boolean
+  /** Deployment-defined conversation channel, when supplied by the Host. */
+  channelId?: string
+  /** Whether row mutations and composer input are disabled on this surface. */
+  inputMode?: 'read-only'
   /** The runtime Session list reports an interaction awaiting this user. */
   pendingInteraction?: PendingInteractionStatus
   running: boolean
@@ -223,6 +227,8 @@ function sessionNode(
     runningSubagentCount: descendants.get(s.id)?.runningCount ?? 0,
     completed: s.completed === true,
     updatedAt: s.updatedAt,
+    ...(s.channelId === undefined ? {} : { channelId: s.channelId }),
+    ...(s.inputMode === undefined ? {} : { inputMode: s.inputMode }),
     ...(s.pendingInteraction === undefined ? {} : { pendingInteraction: s.pendingInteraction }),
   }
 }

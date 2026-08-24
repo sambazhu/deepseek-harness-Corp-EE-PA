@@ -1,5 +1,6 @@
 /** Host HTTP bridge for browser-client RPC. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { IncomingMessage } from 'node:http'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-attachment'
 // Activates the webServer Context merge used below.
@@ -13,6 +14,8 @@ import { rejectWebSocketUpgrade, WebSocketDownlinks } from './websocket-downlink
 
 export type {
   ConnectionRpcAuthority,
+  ConnectionApiScope,
+  ConnectionApiScopeResolver,
   ConnectionRpcEndpointMatcher,
   ConnectionRpcHandler,
   ConnectionRpcHandlerOptions,
@@ -155,7 +158,8 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       }
       const apiProxy = ctx.get('apiProxy')
       if (apiProxy === undefined) return new Response('not found', { status: 404 })
-      return toFetchHandler(apiProxy).fetch(request)
+      const scope = await connection.resolveApiScope(request, apiProxy)
+      return toFetchHandler(scope.api).fetch(request)
     },
   })
   const route: WebRoute = {
@@ -173,7 +177,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
   ctx.inject(['apiProxy'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
-    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy)
+    const downlinks = new WebSocketDownlinks()
     const registerDownlink = (
       path: string,
       handle: WebUpgradeRoute['handler'],
@@ -190,7 +194,24 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       }), `client-connection: ${path} WebSocket`)
     }
     apiCtx.effect(() => () => downlinks.close(), 'client-connection: WebSocket downlinks')
-    registerDownlink(MUX_EVENTS_PATH, (req, socket, head) => { downlinks.handleMux(req, socket, head) })
-    registerDownlink(HOST_EVENTS_PATH, (req, socket, head) => { downlinks.handleHost(req, socket, head) })
+    registerDownlink(MUX_EVENTS_PATH, async (req, socket, head) => {
+      const scope = await connection.resolveApiScope(upgradeRequest(req), apiCtx.apiProxy)
+      downlinks.handleMux(req, socket, head, scope.api)
+    })
+    registerDownlink(HOST_EVENTS_PATH, async (req, socket, head) => {
+      const scope = await connection.resolveApiScope(upgradeRequest(req), apiCtx.apiProxy)
+      downlinks.handleHost(req, socket, head, scope.api)
+    })
   })
+}
+
+function upgradeRequest(req: IncomingMessage): Request {
+  /* v8 ignore next -- upgrade requests dispatched by node:http always carry a URL. */
+  const url = new URL(req.url ?? '/', 'http://dsh.internal')
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (typeof value === 'string') headers.set(name, value)
+    else if (value !== undefined) for (const item of value) headers.append(name, item)
+  }
+  return new Request(url, { headers })
 }

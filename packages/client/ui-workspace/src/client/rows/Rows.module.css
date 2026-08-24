@@ -212,6 +212,16 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.channelBadge {
+  flex: none;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 .dot {
   flex: none;
 }

@@ -198,6 +198,10 @@ export interface SessionSummary {
   parentSessionId?: SessionId
   /** Coarse durable origin used by navigation surfaces; never proves resumability. */
   origin?: 'subagent'
+  /** Deployment-defined channel that owns this conversation, when one exists. */
+  channelId?: string
+  /** Whether this client surface may submit input to the conversation. */
+  inputMode?: 'read-only'
   /** Session working directory (header.cwd passthrough); absent when unrecorded. */
   cwd?: string
   /**

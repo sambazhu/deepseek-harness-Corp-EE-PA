@@ -147,6 +147,24 @@ describe('workspace browser rows', () => {
     expect(onOpen).toHaveBeenCalledWith(node.id)
   })
 
+  it('labels a read-only WeCom Session and removes its mutation affordances', () => {
+    const node: SessionNode = {
+      id: sid('wecom-session'), title: 'Mobile conversation', blank: false, running: false,
+      runningSubagentCount: 0, completed: false, updatedAt: 0,
+      channelId: 'wecom', inputMode: 'read-only',
+    }
+    render(
+      <SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()}
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()}
+        drag={{ start: vi.fn(), active: false, marker: null, hover: vi.fn(), drop: vi.fn(), end: vi.fn() }}
+        t={t} />,
+    )
+    const row = screen.getByRole('treeitem')
+    expect(screen.getByText('企微')).toBeTruthy()
+    expect(row.getAttribute('draggable')).toBe('false')
+    expect(row.querySelector('button')).toBeNull()
+  })
+
   it('shows the green done dot only on a finished, unviewed session (live activity wins the slot)', () => {
     const renderRow = (over: Partial<SessionNode>) => render(
       <SessionNodeItem

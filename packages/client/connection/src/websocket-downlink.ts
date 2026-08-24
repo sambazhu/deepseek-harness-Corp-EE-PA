@@ -52,17 +52,18 @@ export class WebSocketDownlinks {
   private readonly server = new WebSocketServer({ noServer: true })
   private readonly pumps = new Set<Promise<void>>()
 
-  /** @param api - host API supplying the typed event streams. */
-  constructor(private readonly api: ApiProxy) {}
+  /** @param defaultApi - optional API used by direct embedders and tests. */
+  constructor(private readonly defaultApi?: ApiProxy) {}
 
   /**
    * Upgrade one socket and pump the mux stream until either side closes.
    * @param req - HTTP upgrade request.
    * @param socket - Raw socket transferred by the HTTP server.
    * @param head - Bytes already read after the upgrade headers.
+   * @param api - request-scoped API used to produce this stream.
    */
-  handleMux(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    this.upgrade(req, socket, head, signal => this.api.events.mux({
+  handleMux(req: IncomingMessage, socket: Duplex, head: Buffer, api = this.requireDefaultApi()): void {
+    this.upgrade(req, socket, head, signal => api.events.mux({
       rpcId: RpcId(randomUUID()),
       payload: {},
     }, signal))
@@ -73,9 +74,10 @@ export class WebSocketDownlinks {
    * @param req - HTTP upgrade request.
    * @param socket - Raw socket transferred by the HTTP server.
    * @param head - Bytes already read after the upgrade headers.
+   * @param api - request-scoped API used to produce this stream.
    */
-  handleHost(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    this.upgrade(req, socket, head, signal => this.api.events.host({
+  handleHost(req: IncomingMessage, socket: Duplex, head: Buffer, api = this.requireDefaultApi()): void {
+    this.upgrade(req, socket, head, signal => api.events.host({
       rpcId: RpcId(randomUUID()),
       payload: {},
     }, signal))
@@ -94,6 +96,11 @@ export class WebSocketDownlinks {
       })
     })
     await Promise.all(this.pumps)
+  }
+
+  private requireDefaultApi(): ApiProxy {
+    if (this.defaultApi === undefined) throw new Error('websocket downlink API was not provided')
+    return this.defaultApi
   }
 
   private upgrade<F extends Frame>(
