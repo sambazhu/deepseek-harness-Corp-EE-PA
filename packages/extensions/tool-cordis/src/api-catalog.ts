@@ -903,7 +903,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the active principal, or `undefined` for an absent or expired login.',
         throws: ['{@link EnterpriseDirectoryError} when the bound employee is disabled.'],
       },
+      {
+        signature: 'async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined>',
+        description: 'Resolve one browser login and its provider-supplied display label.',
+        parameters: [{ name: 'cookieHeader', description: 'raw Cookie header from the request.' }],
+        returns: 'the active principal and optional display label, or `undefined` when unauthenticated.',
+      },
     ],
+  },
+  {
+    key: 'enterpriseWebWorkbench',
+    summary: 'Installs employee identity, ownership, and administrator-policy checks on the standard browser API.',
+    description: 'Installs employee identity, ownership, and administrator-policy checks on the standard browser API.',
+    methods: [],
   },
   {
     key: 'enterpriseWecomChannels',
@@ -3394,7 +3406,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateEnterpriseConversationInput',
-    declaration: 'export interface CreateEnterpriseConversationInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly channelId: EnterpriseChannelId;\n}',
+    declaration: 'export interface CreateEnterpriseConversationInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly channelId: EnterpriseChannelId;\n    readonly sessionId?: SessionId;\n}',
   },
   {
     name: 'CreateGoalRequest',
@@ -3611,6 +3623,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EnterpriseTurnResult',
     declaration: 'export interface EnterpriseTurnResult {\n    readonly sessionId: SessionId;\n    readonly userMessageId: MessageId;\n    readonly reason: TurnEndReason;\n    readonly assistantMessage?: AssistantMessage;\n    readonly replyText?: string;\n}',
+  },
+  {
+    name: 'EnterpriseWebSessionDescription',
+    declaration: 'export interface EnterpriseWebSessionDescription {\n    readonly principal: EnterprisePrincipal;\n    readonly displayName?: string;\n}',
   },
   {
     name: 'EpochHeader',

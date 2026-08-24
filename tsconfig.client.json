@@ -94,6 +94,7 @@
     { "path": "./packages/client/ui-settings-models" },
     { "path": "./packages/client/ui-settings-plugin-inventory" },
     { "path": "./packages/client/locale" },
+    { "path": "./packages/corp/enterprise-web-shell" },
     { "path": "./packages/client/ui-renderer" },
     { "path": "./packages/client/web" },
     { "path": "./apps/web" }

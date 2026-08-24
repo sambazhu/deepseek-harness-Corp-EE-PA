@@ -17,12 +17,14 @@ flowchart LR
   svc_enterpriseDirectory["ctx.enterpriseDirectory<br/>Corporate identity and Session ownership authority"]
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
+  pkg_enterprise_web_workbench["enterprise-web-workbench"]
   pkg_channel_wecom["channel-wecom"]
   pkg_enterprise_model_policy["enterprise-model-policy"]
   svc_enterpriseModelPolicies["ctx.enterpriseModelPolicies<br/>Administrator-owned corporate model policies"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
   svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
   pkg_enterprise_wecom_web["enterprise-wecom-web"]
+  svc_enterpriseWebWorkbench["ctx.enterpriseWebWorkbench<br/>Employee-authorized standard Web workbench"]
   svc_enterpriseWecomChannels["ctx.enterpriseWecomChannels<br/>WeCom private-chat channel runtime"]
   svc_enterpriseWecomWeb["ctx.enterpriseWecomWeb<br/>Authenticated employee WeCom binding page"]
   pkg_attachment["attachment"]
@@ -252,6 +254,7 @@ flowchart LR
   pkg_enterprise_directory_sqlite --> svc_enterpriseDirectory
   pkg_enterprise_model_policy --> svc_enterpriseModelPolicies
   pkg_enterprise_web_auth --> svc_enterpriseWebSessions
+  pkg_enterprise_web_workbench --> svc_enterpriseWebWorkbench
   pkg_enterprise_wecom_web --> svc_enterpriseWecomWeb
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
@@ -354,9 +357,13 @@ flowchart LR
   svc_e2b --> pkg_fs_e2b
   svc_e2b --> pkg_subprocess_e2b
   svc_enterpriseAuth --> pkg_enterprise_web_auth
+  svc_enterpriseConversations --> pkg_channel_wecom
+  svc_enterpriseConversations --> pkg_enterprise_web_workbench
   svc_enterpriseDirectory --> pkg_channel_wecom
   svc_enterpriseDirectory --> pkg_enterprise_conversation
   svc_enterpriseDirectory --> pkg_enterprise_web_auth
+  svc_enterpriseDirectory --> pkg_enterprise_web_workbench
+  svc_enterpriseWebSessions --> pkg_enterprise_web_workbench
   svc_enterpriseWebSessions --> pkg_enterprise_wecom_web
   svc_enterpriseWecomChannels --> pkg_enterprise_wecom_web
   svc_fs --> pkg_tool_fs
@@ -455,10 +462,11 @@ flowchart LR
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | UMS provider 校验员工凭据，并把 provider token 保留在短期服务端 grant 内；Web 适配器只消费可信身份二元组。 |
-| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`channel-wecom`](../packages/corp/channel-wecom) | - | 可信适配器通过目录解析已认证 subject；会话服务依据有效所有权授权每项 Session 操作。 |
+| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`channel-wecom`](../packages/corp/channel-wecom) | - | 可信适配器通过目录解析已认证 subject；会话服务依据有效所有权授权每项 Session 操作。 |
 | `ctx.enterpriseModelPolicies` | `core` | [`enterprise-model-policy`](../packages/corp/enterprise-model-policy) | - | - | - | 把 Session 所有权中记录的模型策略 id 解析为企业 Agent 创建与冷恢复使用的 provider 和模型选择。 |
-| `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | - | - | 企业侧唯一消费 Agent 与 Session 生命周期操作的服务；Web 和企微适配器使用目录生成的 principal 调用它。 |
-| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | 管理不透明的浏览器登录 Session，在每次请求时重新检查目录状态，并在企业 Web 路由运行前守卫 HTTP 与 upgrade 分发。 |
+| `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`channel-wecom`](../packages/corp/channel-wecom) | - | 企业侧唯一消费 Agent 与 Session 生命周期操作的服务；Web 和企微适配器使用目录生成的 principal 调用它。 |
+| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | 管理不透明的浏览器登录 Session，在每次请求时重新检查目录状态，并在企业 Web 路由运行前守卫 HTTP 与 upgrade 分发。 |
+| `ctx.enterpriseWebWorkbench` | `core` | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench) | - | - | - | 通过当前员工 principal、持久企业 Session 所有权和渠道特定写入策略投影标准 Host API。 |
 | `ctx.enterpriseWecomChannels` | `core` | [`channel-wecom`](../packages/corp/channel-wecom) | - | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | 为员工拥有的账号运行官方 AI Bot WebSocket 客户端、验证待绑定关系、接纳持久回执，并把精确 FIFO turn 委托给企业会话服务。 |
 | `ctx.enterpriseWecomWeb` | `core` | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | - | - | 允许当前经 UMS 认证的员工注册、验证、重试和移除自己的唯一个人企微机器人，同时不暴露 secret。 |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | 宿主会在会话事件之前提交已接受的图片；提供方适配器将已授权的持久引用解析为提供方原生内容。 |

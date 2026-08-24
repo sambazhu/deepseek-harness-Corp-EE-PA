@@ -32,6 +32,16 @@ const noArchive: readonly SessionId[] = []
 const archived = (...ids: string[]): readonly SessionId[] => ids.map(sid)
 
 describe('deriveGroups', () => {
+  it('projects channel and input policy independently when either is present', () => {
+    const channel = { ...summary('channel', 2), channelId: 'wecom' }
+    const input = { ...summary('input', 1), inputMode: 'read-only' as const }
+    const rows = deriveFlat(list(channel, input), noArchive)
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: channel.id, channelId: 'wecom' }),
+      expect.objectContaining({ id: input.id, inputMode: 'read-only' }),
+    ]))
+  })
+
   it('keeps Host Workspace and sessionIds order without Client recency sorting', () => {
     const sessions = list(summary('newer', 20), summary('older', 10))
     const workspaces = [workspace('first', ['older', 'newer']), workspace('empty', [])]

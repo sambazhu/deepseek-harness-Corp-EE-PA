@@ -113,7 +113,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Corporate identity and Session ownership authority',
     mode: 'seam',
     implementations: ['enterprise-directory-sqlite'],
-    consumers: ['enterprise-conversation', 'enterprise-web-auth', 'channel-wecom'],
+    consumers: ['enterprise-conversation', 'enterprise-web-auth', 'enterprise-web-workbench', 'channel-wecom'],
     note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
   },
   {
@@ -128,6 +128,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'enterprise-conversation',
     title: 'Authorized employee conversation service',
     mode: 'core',
+    consumers: ['enterprise-web-workbench', 'channel-wecom'],
     note: 'The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal.',
   },
   {
@@ -135,8 +136,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'enterprise-web-auth',
     title: 'Authenticated corporate Web session service',
     mode: 'core',
-    consumers: ['enterprise-wecom-web'],
+    consumers: ['enterprise-web-workbench', 'enterprise-wecom-web'],
     note: 'Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run.',
+  },
+  {
+    key: 'enterpriseWebWorkbench',
+    pkg: 'enterprise-web-workbench',
+    title: 'Employee-authorized standard Web workbench',
+    mode: 'core',
+    note: 'Projects the standard Host API through the current employee principal, durable corporate Session ownership, and channel-specific write policy.',
   },
   {
     key: 'enterpriseWecomChannels',

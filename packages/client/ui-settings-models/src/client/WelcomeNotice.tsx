@@ -13,7 +13,7 @@ import css from './WelcomeNotice.module.css'
 /** Registration-side dependencies of {@link WelcomeNotice}. */
 export interface WelcomeNoticeInjected {
   hooks: {
-    /** Durable or process-local acknowledgement state. */
+    /** Browser-profile or process-local acknowledgement state. */
     welcome: SnapshotStore<WelcomeNoticeState>
   }
   /** Welcome acknowledgement controller. */
@@ -49,10 +49,11 @@ export function WelcomeNotice(props: WelcomeNoticeProps): ReactNode {
     if (state.acknowledged) finish()
   }, [finish, state.acknowledged])
 
-  if (state.status === 'idle' || state.status === 'loading' || state.acknowledged) return null
+  if (state.status === 'idle' || state.acknowledged) return null
 
   const acknowledge = async (): Promise<void> => {
-    if (await controller.acknowledge()) finish()
+    await controller.acknowledge()
+    finish()
   }
   const paragraphs = t('welcomeBody').split('\n\n')
 
@@ -61,12 +62,10 @@ export function WelcomeNotice(props: WelcomeNoticeProps): ReactNode {
       <div className={css.copy}>
         {paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
       </div>
-      {state.error === null ? null : <p className={css.error} role="alert">{t('welcomeError')}</p>}
       <div className={css.actions}>
         <Button
           variant="primary"
           className={css.primary}
-          disabled={state.status === 'saving'}
           onClick={() => { void acknowledge() }}
         >
           {t('welcomeContinue')}

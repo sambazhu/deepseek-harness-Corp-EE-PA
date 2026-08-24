@@ -15,4 +15,6 @@ Corporate control-plane packages keep employee identity and Host authorization o
 | [`enterprise-conversation/`](enterprise-conversation/README.md) | Authorized corporate Agent and Session lifecycle Consumer | `enterpriseConversations` |
 | [`channel-wecom/`](channel-wecom/README.md) | WeCom AI Bot private-chat transport, durable receipts, and FIFO routing | `enterpriseWecomChannels` |
 | [`enterprise-web-auth/`](enterprise-web-auth/README.md) | Server-side corporate Web login sessions and request guards | `enterpriseWebSessions` |
+| [`enterprise-web-workbench/`](enterprise-web-workbench/README.md) | Employee-scoped authorization facade for the standard Web workbench | `enterpriseWebWorkbench` |
+| [`enterprise-web-shell/`](enterprise-web-shell/README.md) | Employee identity, WeCom binding, and logout controls in the standard Web shell | — |
 | [`enterprise-wecom-web/`](enterprise-wecom-web/README.md) | Employee self-service WeCom bot binding page | `enterpriseWecomWeb` |

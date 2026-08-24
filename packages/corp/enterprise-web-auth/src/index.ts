@@ -43,6 +43,14 @@ interface WebSessionRecord {
   readonly expiresAt: number
 }
 
+/** Authenticated employee information exposed to the corporate Web shell. */
+export interface EnterpriseWebSessionDescription {
+  /** Active directory principal resolved for this request. */
+  readonly principal: EnterprisePrincipal
+  /** Non-authoritative display label returned by the login provider. */
+  readonly displayName?: string
+}
+
 function cookieValue(header: string | undefined): string | undefined {
   if (header === undefined) return undefined
   for (const item of header.split(';')) {
@@ -161,9 +169,36 @@ export class EnterpriseWebSessionService extends Service {
     }
   }
 
+  /**
+   * Resolve one browser login and its provider-supplied display label.
+   * @param cookieHeader - raw Cookie header from the request.
+   * @returns the active principal and optional display label, or `undefined` when unauthenticated.
+   */
+  async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined> {
+    const id = cookieValue(cookieHeader)
+    if (id === undefined) return undefined
+    const record = this.sessions.get(id)
+    if (record === undefined) return undefined
+    const principal = await this.resolve(cookieHeader)
+    if (principal === undefined) return undefined
+    return Object.freeze({
+      principal,
+      ...(record.grant.displayName === undefined ? {} : { displayName: record.grant.displayName }),
+    })
+  }
+
   private async resolveForRequest(cookieHeader: string | undefined): Promise<EnterprisePrincipal | undefined> {
     try {
       return await this.resolve(cookieHeader)
+    } catch (error: unknown) {
+      if (error instanceof EnterpriseDirectoryError && error.code === 'disabled') return undefined
+      throw error
+    }
+  }
+
+  private async describeForRequest(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined> {
+    try {
+      return await this.describe(cookieHeader)
     } catch (error: unknown) {
       if (error instanceof EnterpriseDirectoryError && error.code === 'disabled') return undefined
       throw error
@@ -282,11 +317,16 @@ export class EnterpriseWebSessionService extends Service {
           res.end()
           return
         }
-        const principal = await this.resolveForRequest(req.headers.cookie)
-        res.writeHead(principal === undefined ? 401 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(principal === undefined
+        const description = await this.describeForRequest(req.headers.cookie)
+        res.writeHead(description === undefined ? 401 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(description === undefined
           ? { authenticated: false }
-          : { authenticated: true, employeeId: principal.employeeId, roles: principal.roles }))
+          : {
+            authenticated: true,
+            employeeId: description.principal.employeeId,
+            roles: description.principal.roles,
+            ...(description.displayName === undefined ? {} : { displayName: description.displayName }),
+          }))
       },
     })
     yield async () => {

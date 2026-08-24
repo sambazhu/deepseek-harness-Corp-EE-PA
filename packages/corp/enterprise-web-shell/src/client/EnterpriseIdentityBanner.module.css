@@ -1,0 +1,41 @@
+.banner {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  padding: 0 10px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 92%, transparent);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 8%);
+  backdrop-filter: blur(10px);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.greeting {
+  color: var(--dsw-alias-label-primary);
+}
+
+.link,
+.button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.link:hover,
+.button:hover {
+  text-decoration: underline;
+}
+
+.banner form {
+  margin: 0;
+}

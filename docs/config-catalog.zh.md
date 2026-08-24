@@ -454,7 +454,7 @@ export interface ConnectionConfig {
 }
 ```
 
-来源：[`packages/client/connection/src/index.ts:50`](../packages/client/connection/src/index.ts)
+来源：[`packages/client/connection/src/index.ts:53`](../packages/client/connection/src/index.ts)
 
 <a id="deepseek-aidsh-client-hmr"></a>
 
@@ -723,6 +723,22 @@ export interface Config {
 ```
 
 来源：[`packages/corp/enterprise-web-auth/src/index.ts:24`](../packages/corp/enterprise-web-auth/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-web-workbench"></a>
+
+## `@deepseek-ai/dsh-enterprise-web-workbench`
+
+需要：`apiProxy` · `connection` · `enterpriseConversations` · `enterpriseDirectory` · `enterpriseWebSessions`
+
+```ts config-catalog
+/** Enterprise workbench configuration. */
+export interface Config {
+  /** Administrator-owned assistant profile exposed in the employee Web workbench. */
+  assistantProfileId: string
+}
+```
+
+来源：[`packages/corp/enterprise-web-workbench/src/index.ts:36`](../packages/corp/enterprise-web-workbench/src/index.ts)
 
 <a id="deepseek-aidsh-experimental-agent-team"></a>
 
@@ -3462,6 +3478,7 @@ export interface Config {
 - `@deepseek-ai/dsh-commands`（[`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts)）
 - `@deepseek-ai/dsh-cordis-client-runner`（[`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts)）
 - `@deepseek-ai/dsh-enterprise-conversation` — 需要 `agentPresets` · `agents` · `enterpriseDirectory` · `enterpriseModelPolicies` · `sessionPersistence`（[`packages/corp/enterprise-conversation/src/index.ts`](../packages/corp/enterprise-conversation/src/index.ts)）
+- `@deepseek-ai/dsh-enterprise-web-shell`（[`packages/corp/enterprise-web-shell/src/index.ts`](../packages/corp/enterprise-web-shell/src/index.ts)）
 - `@deepseek-ai/dsh-enterprise-wecom-web` — 需要 `enterpriseWebSessions` · `enterpriseWecomChannels` · `webServer`（[`packages/corp/enterprise-wecom-web/src/index.ts`](../packages/corp/enterprise-wecom-web/src/index.ts)）
 - `@deepseek-ai/dsh-fs-e2b` — 需要 `e2b`（[`packages/e2b/fs-e2b/src/index.ts`](../packages/e2b/fs-e2b/src/index.ts)）
 - `@deepseek-ai/dsh-fs-observation-policy`（[`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts)）

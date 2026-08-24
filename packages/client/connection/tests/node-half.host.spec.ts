@@ -3,14 +3,22 @@ import { EventEmitter, once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { RpcId, type ClientRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
-import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
+import {
+  API_PATH,
+  apply,
+  HOST_EVENTS_PATH,
+  HostConnectionService,
+  inject,
+  MUX_EVENTS_PATH,
+  type HostConnectionHandle,
+} from '../src/index.ts'
 
 /** Structural webServer fake recording both route registries. */
 function fakeHttpServer(
@@ -222,7 +230,7 @@ describe('connection node half', () => {
     expect(routes).toHaveLength(1)
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: API_PATH })
 
-    const connection = ctx.get('connection') as HostConnectionHandle
+    const connection = ctx.get('connection') as HostConnectionService
     const calls: unknown[] = []
     const remove = connection.rpc.handle('/rpc', async (endpoint, payload) => {
       calls.push({ endpoint, payload })
@@ -263,7 +271,8 @@ describe('connection node half', () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
-    ctx.provide('apiProxy', {} as unknown as ApiProxy)
+    const apiProxy = {} as unknown as ApiProxy
+    const removeApiProxy = ctx.provide('apiProxy', apiProxy)
     const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: ['harness.example'] })
     await fiber.await()
     const connection = ctx.get('connection') as HostConnectionHandle
@@ -309,10 +318,54 @@ describe('connection node half', () => {
       payload: { args: { agentId: 'agent-1' } },
     }])
 
+    const scopedApi = {} as unknown as ApiProxy
+    const removeScope = connection.apiScope.use(async () => ({
+      api: scopedApi,
+      authorizeInterceptor: async () => ({
+        ok: false,
+        error: { code: 'internal', message: 'employee scope rejected the endpoint', details: {} },
+      }),
+    }))
+    expect(() => connection.apiScope.use(async () => ({
+      api: scopedApi,
+      authorizeInterceptor: async () => undefined,
+    }))).toThrow('already has a request scope resolver')
+    const scoped = fakeResponse()
+    await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/api/goals/create', {
+      ...request,
+      rpcId: RpcId('rpc-scoped'),
+    }), scoped.response)
+    expect(JSON.parse(String(scoped.state.body))).toMatchObject({
+      rpcId: 'rpc-scoped',
+      result: { ok: false, error: { code: 'internal', message: 'employee scope rejected the endpoint' } },
+    })
+    expect(calls).toHaveLength(1)
+    await removeScope()
+
+    const restored = fakeResponse()
+    await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/api/goals/create', {
+      ...request,
+      rpcId: RpcId('rpc-restored'),
+    }), restored.response)
+    expect(JSON.parse(String(restored.state.body))).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    expect(calls).toHaveLength(2)
+
+    removeApiProxy()
+    const missingApi = fakeResponse()
+    await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/api/goals/create', {
+      ...request,
+      rpcId: RpcId('rpc-no-api'),
+    }), missingApi.response)
+    expect(JSON.parse(String(missingApi.state.body))).toMatchObject({
+      rpcId: 'rpc-no-api',
+      result: { ok: false, error: { message: 'API Proxy is unavailable' } },
+    })
+    ctx.provide('apiProxy', apiProxy)
+
     const denied = fakeResponse()
     await route.handler(fakePost({ host: 'other.example' }, '/api/goals/create', request), denied.response)
     expect(denied.state).toMatchObject({ status: 403, body: 'forbidden' })
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(2)
 
     const unclaimed = fakeResponse()
     await route.handler(fakeRequest({ host: '127.0.0.1:3080' }, '/api/session.list'), unclaimed.response)
@@ -322,7 +375,7 @@ describe('connection node half', () => {
     const withdrawn = fakeResponse()
     await route.handler(fakePost({ host: '127.0.0.1:3080' }, '/api/goals/create', request), withdrawn.response)
     expect(withdrawn.state.status).toBe(404)
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(2)
 
     const removeLoopback = connection.rpc.intercept(
       '/api',
@@ -335,6 +388,39 @@ describe('connection node half', () => {
     expect(loopbackOnly.state.status).toBe(403)
     await removeLoopback()
     await fiber.dispose()
+  })
+
+  it('rolls back a failed API-scope registration and clears an active resolver on owner disposal', async () => {
+    const ctx = new Context()
+    const routes: WebRoute[] = []
+    ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+    ctx.provide('apiProxy', {} as ApiProxy)
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedHosts: [] })
+    await fiber.await()
+    const connection = ctx.get('connection') as HostConnectionService
+    const owner = (connection as unknown as { ctx: Context }).ctx
+    const effect = vi.spyOn(owner, 'effect').mockImplementationOnce(() => { throw new Error('effect failed') })
+    expect(() => connection.apiScope.use(async (_request, api) => ({
+      api,
+      authorizeInterceptor: async () => undefined,
+    }))).toThrow('effect failed')
+    effect.mockRestore()
+
+    let cleanup: (() => void | Promise<void>) | undefined
+    const capturedEffect = vi.spyOn(owner, 'effect').mockImplementationOnce(((installer: () => () => void | Promise<void>) => {
+      cleanup = installer()
+      return async () => cleanup?.()
+    }) as never)
+    const removeScope = connection.apiScope.use(async (_request, api) => ({
+      api,
+      authorizeInterceptor: async () => undefined,
+    }))
+    capturedEffect.mockRestore()
+    await cleanup?.()
+    await removeScope()
+    await fiber.dispose()
+    await expect(connection.resolveApiScope(new Request('http://dsh.test/api'), {} as ApiProxy))
+      .resolves.toMatchObject({ api: {} })
   })
 
   it('applies the configured trust fence and JSON envelope checks to generic channels', async () => {

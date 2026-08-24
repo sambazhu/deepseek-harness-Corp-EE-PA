@@ -12,13 +12,6 @@
   margin-top: 12px;
 }
 
-.error {
-  margin: 16px 0 0;
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--dsw-alias-state-error-primary);
-}
-
 .actions {
   display: flex;
   justify-content: flex-end;

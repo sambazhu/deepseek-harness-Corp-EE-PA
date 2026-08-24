@@ -16,7 +16,7 @@ ACP and the SDK server do not supply the required product lifecycle. ACP session
 
 Add a corporate control plane in dedicated `packages/corp/` plugins. Web and WeCom become channel adapters over one employee conversation service; neither adapter drives `ctx.agents`, `ctx.sessions`, the API Proxy, MCP plugins, or filesystem skill roots directly. Corporate packages reuse the existing Agent, Session, preset, tool, skill, MCP, settings, credentials, workspace, and sandbox extension points without changing `agent-loop`.
 
-The first deployment is one Linux Host process with SQLite-backed corporate state. Its identifiers and ownership records do not assume one process, so a later multi-process deployment can add leases without changing channel or employee identities. High availability, WeCom group chat, arbitrary employee-provided extension sources, and shared Web/WeCom Session histories are outside the first implementation.
+The first deployment is one Linux Host process with SQLite-backed corporate state. Its identifiers and ownership records do not assume one process, so a later multi-process deployment can add leases without changing channel or employee identities. High availability, WeCom group chat, arbitrary employee-provided extension sources, and Web writes to WeCom conversations are outside the first implementation.
 
 ## Product identities
 
@@ -40,7 +40,7 @@ The corporate code uses the repository's Service Definition / Service Provider /
 
 - `corp/enterprise-identity` defines opaque internal ids, external identity tuples, and authenticated principal values. `corp/enterprise-auth` defines the authentication seam, `corp/enterprise-auth-ums` implements the UMS password grant, and `corp/enterprise-web-auth` owns opaque server-side browser sessions and request guards. The WeCom adapter resolves the bot/user tuple through the same directory.
 - `corp/enterprise-directory` defines employee, identity-binding, assistant-assignment, employee-channel-account, and Session-ownership operations; `corp/enterprise-directory-sqlite` provides them from a separate corporate database and grows conversation bindings, inbound receipts, extension revisions, and administrative roles with their delivery phases.
-- `corp/enterprise-conversation` is the only Consumer allowed to create, resume, prompt, cancel, list, inspect, or export employee Sessions. It derives employee authority from a trusted channel principal rather than accepting an `employeeId` from a browser payload.
+- `corp/enterprise-conversation` is the only Agent Consumer allowed to create, resume, prompt, cancel, or list employee Sessions. `corp/enterprise-web-workbench` derives an employee API view from the server-side Web Session, applies the same ownership check to HTTP, Typert interceptors, and WebSocket event streams, and delegates Web creation to the enterprise conversation service. `corp/enterprise-web-shell` adds employee identity, WeCom binding, and logout controls to the standard Web UI.
 - `corp/channel-wecom` owns the official [WeCom AI bot long-connection SDK](https://github.com/WecomTeam/aibot-node-sdk), employee bot verification, connection health, frame acknowledgement, deduplication admission, reply transport, and channel-specific errors. `corp/enterprise-wecom-web` owns the authenticated employee binding page.
 - `corp/employee-extension-market` projects the enterprise MCP and skill catalogs, manages employee installations and credentials, and composes an immutable extension revision into an Agent setup.
 - `corp/enterprise-admin` projects directory and live Agent/Session state for administrators and owns disable, stop, and assignment actions.
@@ -58,7 +58,7 @@ The canonical workspace is `/data/dsh/tenants/<employeeId>/workspace`, where the
 
 The Web gateway submits the employee's account and password directly to the configured UMS deployment. It uses the permanently stable login response `data.id`, which matches the personnel-query id, as the external subject and atomically creates the first internal employee binding when configured. The UMS access token stays inside the server-side login grant and is used only for logout in the first version; token refresh and OA browser login are deferred. UMS exposes both prefixed gateway endpoints and unprefixed direct-node endpoints in the enterprise network, so deployments can select either a gateway base URL or a complete token/logout endpoint pair without code or proxy changes. UMS errors retain their original code and message until a stable mapping is supplied.
 
-The Web gateway never trusts an employee id, workspace path, Session id, or role supplied without server-side resolution. Its process-local opaque cookie session gates HTTP and upgrade dispatch and rechecks active employee state on every request. Authentication alone does not make the existing personal `/api` employee-resource-aware; the corporate conversation gateway must replace that surface before production employee access. The existing local Models and credentials administration surfaces become administrator-only; an employee sees only the profile and model choices that the assigned `AssistantProfile` permits.
+The Web gateway never trusts an employee id, workspace path, Session id, or role supplied without server-side resolution. Its process-local opaque cookie session gates HTTP and upgrade dispatch and rechecks active employee state on every request. The Connection layer lets one deployment plugin select an `ApiProxy` view for each HTTP, Typert-interceptor, and WebSocket request. The enterprise workbench uses that extension point to filter Sessions, search, workspaces, attachments, exports, and events, while denying employee access to Host files, settings, credentials, and model configuration. Existing local Models and credentials administration surfaces become administrator-only; an employee uses only the assigned `AssistantProfile` preset and model policy.
 
 ## Conversation routing
 
@@ -66,7 +66,7 @@ An authenticated employee registers one personal bot through Web. The directory 
 
 `EnterpriseConversationService` resolves the employee assignment and current WeCom conversation, creates or resumes the owned Session, and inserts the message into the Agent inbox. One conversation admits turns in FIFO order. The adapter may publish channel progress, but the durable committed `assistant/message` is the reply authority; reconnect and retry never turn uncommitted provider chunks into a second answer.
 
-Web requests follow the same conversation service with an SSO principal. Web Sessions and the current WeCom Session are separate by default, so simultaneous channel input cannot interleave one transcript. A separate explicit transfer feature may create a Web binding to an existing owned WeCom Session, but implicit cross-channel Session sharing is not part of this proposal.
+Web requests follow the same conversation service with an SSO principal. Web Sessions and the current WeCom Session are separate by default, so simultaneous channel input cannot interleave one transcript. The employee's Web Session list projects owned Sessions from both channels; a WeCom Session is history-readable in Web but cannot be prompted, cancelled, renamed, forked, archived, or used to answer an interaction. Web input always enters a `channelId=web` Session.
 
 ## Enterprise extension catalogs
 
@@ -99,7 +99,7 @@ The deployment configuration names the enterprise SSO provider, market base URL 
 Development follows the [corporate fork integration decision](../../implemented/process/2026-08-20-corporate-fork-upstream-integration.md): product code is never developed on `corp/integration`, and each live validation names an exact integration OID.
 
 1. `feat/corp-platform-foundation` adds branded corporate identities, the SQLite directory, ownership reservations, conversation service, and non-Web service tests.
-2. `feat/corp-web-ums-password-auth` first adds UMS password authentication, stable subject binding, and guarded server-side Web login sessions. The same delivery phase then adds employee-owned Web workspaces and Sessions, employee/admin API authorization, and employee-safe settings surfaces before production exposure.
+2. `feat/corp-web-ums-password-auth` adds UMS password authentication, stable subject binding, and guarded server-side Web login sessions. `feat/corp-web-workbench-authz` then adds the employee-owned standard Web workbench, cross-channel Session list, employee API authorization, and administrator-managed settings and model surfaces.
 3. `feat/wecom-channel` adds one or more private-chat Bot connections, durable receipts, queueing, replies, reconnect handling, and channel diagnostics.
 4. `feat/employee-extension-market` adds the internal MCP and skill catalogs, employee installations, credential references, versioned scope composition, and health projection.
 5. `feat/corp-admin-console` adds employee, assignment, Agent status, Session status, extension health, and operator actions without depending on conversation-content access.
@@ -126,7 +126,7 @@ The Web, WeCom, extension, and admin branches share the reviewed foundation and 
 
 ## Acceptance criteria
 
-- One employee reaches the same `EmployeeAssistant`, workspace, profile, model policy, MCP installations, and skills through enterprise-authenticated Web and bound WeCom private chat, while the two channels create separate Sessions by default.
+- One employee reaches the same `EmployeeAssistant`, workspace, profile, model policy, MCP installations, and skills through enterprise-authenticated Web and bound WeCom private chat, while the two channels create separate Sessions by default; the Web list can read WeCom history but cannot write to a WeCom Session.
 - Two employees cannot list, search, read, export, resume, prompt, cancel, attach to, or administer each other's Sessions, workspaces, attachments, credentials, extension revisions, or runtime events through Web, WeCom, cold persistence, or guessed identifiers.
 - Duplicate and replayed WeCom frames produce one durable user message and one model turn; reconnect and Host restart preserve the receipt, conversation binding, queued work, and final reply state.
 - WeCom group traffic, an unverified or mismatched sender, a disabled employee, a failed bot, and an inconsistent Session ownership record fail before Agent creation or command execution. Web authentication status reports a disabled employee as unauthenticated instead of exposing a directory failure.

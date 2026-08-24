@@ -50,6 +50,8 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/corp/enterprise-model-policy': { kind: 'indirect', reason: 'Host-only administrator routing selects the adapter and model while request assembly owns model-visible content.' },
   'packages/corp/enterprise-wecom-web': { kind: 'none', reason: 'Host-only employee bot binding surface; credentials and verification state never enter model context.' },
   'packages/corp/enterprise-web-auth': { kind: 'none', reason: 'Host-only browser authentication and request guards; registers nothing model-facing.' },
+  'packages/corp/enterprise-web-shell': { kind: 'none', reason: 'Browser-only employee identity and account controls; registers nothing model-facing.' },
+  'packages/corp/enterprise-web-workbench': { kind: 'indirect', reason: 'Host-only employee authorization selects the assigned corporate conversation route while request assembly owns model-visible content.' },
   'packages/attachment/attachment': { kind: 'indirect', reason: 'The storage seam delegates model request rendering to provider adapters.' },
   'packages/attachment/attachment-local': { kind: 'indirect', reason: 'The local backend delegates model request rendering to provider adapters.' },
   'packages/shell/shell': { kind: 'indirect', reason: 'The service interface delegates all model rendering to dsh-tool-bash.' },

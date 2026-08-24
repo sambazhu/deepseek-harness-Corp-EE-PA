@@ -17,6 +17,22 @@ export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
  */
 export const ZH_BROWSER_LOCALE = 'zh-CN'
 
+// Host-side browser tests cannot import a dynamic client package. Drift from
+// ui-settings-models makes the pre-acknowledged tests expose the notice.
+export const WELCOME_NOTICE_STORAGE_KEY = 'dsh.ui-onboarding.welcomeNoticeVersion'
+export const WELCOME_NOTICE_VERSION = '2026-08-13.1'
+
+/**
+ * Pre-acknowledge the current welcome copy before this page's first navigation.
+ * @param page - isolated Playwright page.
+ * @returns settlement after the initialization script is registered.
+ */
+export async function acknowledgeWelcomeNotice(page: Page): Promise<void> {
+  await page.addInitScript(({ key, version }) => {
+    localStorage.setItem(key, version)
+  }, { key: WELCOME_NOTICE_STORAGE_KEY, version: WELCOME_NOTICE_VERSION })
+}
+
 /**
  * Open the standard browser-test page advertising English before client boot.
  * This keeps role locators and goldens deterministic while leaving the Host
@@ -28,7 +44,9 @@ export const ZH_BROWSER_LOCALE = 'zh-CN'
  * @returns the initialized page.
  */
 export async function newEnglishPage(browser: Browser, height = 1000): Promise<Page> {
-  return await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US' })
+  const page = await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US' })
+  await acknowledgeWelcomeNotice(page)
+  return page
 }
 
 /** Fail loud on a stale checkout instead of testing yesterday's bundle. */

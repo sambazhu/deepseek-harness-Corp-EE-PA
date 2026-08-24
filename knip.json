@@ -378,6 +378,15 @@
         "tests/**/*.ts"
       ]
     },
+    "packages/corp/enterprise-web-shell": {
+      "entry": [
+        "tests/**/*.spec.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}",
+        "tests/**/*.{ts,tsx}"
+      ]
+    },
     "packages/corp/enterprise-wecom-web": {
       "entry": [
         "tests/**/*.spec.ts",
