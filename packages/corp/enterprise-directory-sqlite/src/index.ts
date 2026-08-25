@@ -12,6 +12,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   assistantProfileId,
   employeeAssistantId,
+  employeeExtensionInstallId,
   employeeExtensionRevisionId,
   employeeId,
   enterpriseDepartmentId,
@@ -20,6 +21,7 @@ import {
   enterpriseChannelId,
   enterpriseIdentitySubject,
   enterpriseInboundMessageId,
+  enterpriseExtensionCatalogId,
   identitySubjectId,
   identityProviderId,
   modelPolicyId,
@@ -39,11 +41,14 @@ import EnterpriseDirectory, {
   type CompleteInboundReceiptInput,
   type CreateAssistantProfileInput,
   type CreateEmployeeInput,
+  type CreateEmployeeExtensionRevisionInput,
   type CreateEmployeeChannelAccountInput,
   type EmployeeAssistantRecord,
   type EmployeeChannelAccountRecord,
   type EmployeeChannelAccountState,
   type EmployeeRecord,
+  type EmployeeExtensionInstallation,
+  type EmployeeExtensionRevisionRecord,
   type EmployeeProfileRecord,
   type EnterpriseRecordStatus,
   type FailInboundReceiptInput,
@@ -125,6 +130,25 @@ interface AssistantRow {
   readonly updated_at: number
 }
 
+interface ExtensionRevisionRow {
+  readonly id: string
+  readonly employee_assistant_id: string
+  readonly employee_id: string
+  readonly parent_revision_id: string | null
+  readonly created_at: number
+}
+
+interface ExtensionInstallationRow {
+  readonly revision_id: string
+  readonly install_id: string
+  readonly kind: string
+  readonly catalog_id: string
+  readonly name: string
+  readonly version: string
+  readonly config_json: string
+  readonly ordinal: number
+}
+
 interface ActiveAssistantRow extends AssistantRow {
   readonly employee_status: string
   readonly profile_status: string
@@ -192,6 +216,11 @@ const DISPLAY_NAME_MAX_LENGTH = 200
 const EMAIL_MAX_LENGTH = 320
 const DEPARTMENT_PATH_MAX_LENGTH = 32
 const PRESET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u
+const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/u
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u
+const EXTENSION_VERSION_MAX_LENGTH = 100
+const EXTENSION_BODY_MAX_BYTES = 1_048_576
 
 /**
  * Resolve and validate configuration before opening the provider.
@@ -354,6 +383,111 @@ function assistantRecord(row: AssistantRow): EmployeeAssistantRecord {
     status: status(row.status),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  })
+}
+
+function extensionText(value: string, field: string, maxLength: number): string {
+  if (value.length === 0 || value.length > maxLength || value.trim() !== value || /[\r\n\u2028\u2029]/u.test(value)) {
+    throw new TypeError(`${field} must be trimmed, non-empty, single-line, and at most ${String(maxLength)} characters`)
+  }
+  return value
+}
+
+function extensionUrl(value: string): string {
+  const singleLine = extensionText(value, 'employee MCP url', 2_048)
+  let parsed: URL
+  try {
+    parsed = new URL(singleLine)
+  } catch {
+    throw new TypeError('employee MCP url must be an absolute http or https URL')
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username !== '' || parsed.password !== '') {
+    throw new TypeError('employee MCP url must be an absolute http or https URL without embedded credentials')
+  }
+  return parsed.href
+}
+
+function extensionInstallation(input: EmployeeExtensionInstallation): EmployeeExtensionInstallation {
+  const base = {
+    id: employeeExtensionInstallId(input.id),
+    catalogId: enterpriseExtensionCatalogId(input.catalogId),
+    name: extensionText(input.name, 'employee extension name', DISPLAY_NAME_MAX_LENGTH),
+    version: extensionText(input.version, 'employee extension version', EXTENSION_VERSION_MAX_LENGTH),
+  }
+  if (input.kind === 'mcp') {
+    if (!MCP_SERVER_NAME.test(input.serverName)) {
+      throw new TypeError(`employee MCP serverName "${input.serverName}" must match ${String(MCP_SERVER_NAME)}`)
+    }
+    const headers: Record<string, ReturnType<typeof credentialRef>> = {}
+    for (const [name, ref] of Object.entries(input.headers)) {
+      if (!HTTP_HEADER_NAME.test(name)) throw new TypeError(`employee MCP header name "${name}" is invalid`)
+      headers[name] = credentialRef(ref)
+    }
+    return Object.freeze({ ...base, kind: 'mcp', serverName: input.serverName, url: extensionUrl(input.url), headers: Object.freeze(headers) })
+  }
+  if (Buffer.byteLength(input.body, 'utf8') > EXTENSION_BODY_MAX_BYTES) {
+    throw new TypeError(`employee Skill body must be at most ${String(EXTENSION_BODY_MAX_BYTES)} bytes`)
+  }
+  if (!SKILL_NAME.test(input.skillName)) {
+    throw new TypeError(`employee Skill skillName "${input.skillName}" must match ${String(SKILL_NAME)}`)
+  }
+  return Object.freeze({
+    ...base,
+    kind: 'skill',
+    skillName: input.skillName,
+    description: extensionText(input.description, 'employee Skill description', 2_000),
+    body: input.body,
+  })
+}
+
+function installationConfig(installation: EmployeeExtensionInstallation): string {
+  return installation.kind === 'mcp'
+    ? JSON.stringify({ serverName: installation.serverName, url: installation.url, headers: installation.headers })
+    : JSON.stringify({ skillName: installation.skillName, description: installation.description, body: installation.body })
+}
+
+function installationRecord(row: ExtensionInstallationRow): EmployeeExtensionInstallation {
+  const parsed = JSON.parse(row.config_json) as Record<string, unknown>
+  const base = {
+    id: employeeExtensionInstallId(row.install_id),
+    catalogId: enterpriseExtensionCatalogId(row.catalog_id),
+    name: row.name,
+    version: row.version,
+  }
+  if (row.kind === 'mcp') {
+    return extensionInstallation({
+      ...base,
+      kind: 'mcp',
+      serverName: parsed.serverName as string,
+      url: parsed.url as string,
+      headers: parsed.headers as Record<string, ReturnType<typeof credentialRef>>,
+    })
+  }
+  /* v8 ignore next -- After the MCP return, the SQLite kind CHECK leaves only skill. */
+  if (row.kind === 'skill') {
+    return extensionInstallation({
+      ...base,
+      kind: 'skill',
+      skillName: parsed.skillName as string,
+      description: parsed.description as string,
+      body: parsed.body as string,
+    })
+  }
+  /* v8 ignore next -- The SQLite kind CHECK rejects every other durable value. */
+  throw new Error(`invalid durable employee extension kind "${row.kind}"`)
+}
+
+function extensionRevisionRecord(
+  row: ExtensionRevisionRow,
+  installations: readonly ExtensionInstallationRow[],
+): EmployeeExtensionRevisionRecord {
+  return Object.freeze({
+    id: employeeExtensionRevisionId(row.id),
+    employeeAssistantId: employeeAssistantId(row.employee_assistant_id),
+    employeeId: employeeId(row.employee_id),
+    ...(row.parent_revision_id === null ? {} : { parentRevisionId: employeeExtensionRevisionId(row.parent_revision_id) }),
+    installations: Object.freeze(installations.map(installationRecord)),
+    createdAt: row.created_at,
   })
 }
 
@@ -705,8 +839,8 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
       const now = Date.now()
       const id = employeeAssistantId(randomUUID())
       db.prepare('INSERT INTO employee_assistants VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, input.employeeId, input.profileId, workspace, input.extensionRevisionId ?? null, 'active', now, now)
-      return Object.freeze({ id, employeeId: input.employeeId, profileId: input.profileId, workspace, ...(input.extensionRevisionId === undefined ? {} : { extensionRevisionId: input.extensionRevisionId }), status: 'active' as const, createdAt: now, updatedAt: now })
+        .run(id, input.employeeId, input.profileId, workspace, null, 'active', now, now)
+      return Object.freeze({ id, employeeId: input.employeeId, profileId: input.profileId, workspace, status: 'active' as const, createdAt: now, updatedAt: now })
     })
     return record
   }
@@ -726,6 +860,76 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
       'SELECT * FROM employee_assistants WHERE employee_id = ? AND profile_id = ?',
     ), employee, profile)
     return row === undefined ? undefined : assistantRecord(row)
+  }
+
+  override async createEmployeeExtensionRevision(
+    input: CreateEmployeeExtensionRevisionInput,
+  ): Promise<EmployeeExtensionRevisionRecord> {
+    await this.operationBoundary()
+    const installations = Object.freeze(input.installations.map(extensionInstallation))
+    const installIds = new Set<string>()
+    const catalogKeys = new Set<string>()
+    for (const installation of installations) {
+      if (installIds.has(installation.id)) throw new EnterpriseDirectoryError('conflict', `duplicate employee extension installation "${installation.id}"`)
+      installIds.add(installation.id)
+      const catalogKey = `${installation.kind}\0${installation.catalogId}`
+      if (catalogKeys.has(catalogKey)) throw new EnterpriseDirectoryError('conflict', `duplicate ${installation.kind} catalog installation "${installation.catalogId}"`)
+      catalogKeys.add(catalogKey)
+    }
+    return this.transaction((db) => {
+      const assistant = activeAssistant(db, input.employeeAssistantId)
+      const expected = input.expectedCurrentRevisionId ?? null
+      if (assistant.extension_revision_id !== expected) {
+        throw new EnterpriseDirectoryError('conflict', `employee assistant "${input.employeeAssistantId}" extension revision changed concurrently`)
+      }
+      const id = employeeExtensionRevisionId(randomUUID())
+      const now = Date.now()
+      db.prepare('INSERT INTO employee_extension_revisions VALUES (?, ?, ?, ?, ?)')
+        .run(id, assistant.id, assistant.employee_id, expected, now)
+      const insert = db.prepare('INSERT INTO employee_extension_installations VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      installations.forEach((installation, ordinal) => {
+        insert.run(
+          id,
+          installation.id,
+          installation.kind,
+          installation.catalogId,
+          installation.name,
+          installation.version,
+          installationConfig(installation),
+          ordinal,
+        )
+      })
+      const changed = db.prepare(`
+        UPDATE employee_assistants
+        SET extension_revision_id = ?, updated_at = ?
+        WHERE id = ? AND extension_revision_id IS ?
+      `).run(id, now, assistant.id, expected)
+      /* v8 ignore next -- The IMMEDIATE transaction prevents this connection's validated pointer from changing before the update. */
+      if (changed.changes !== 1) {
+        throw new EnterpriseDirectoryError('conflict', `employee assistant "${input.employeeAssistantId}" extension revision changed concurrently`)
+      }
+      return Object.freeze({
+        id,
+        employeeAssistantId: employeeAssistantId(assistant.id),
+        employeeId: employeeId(assistant.employee_id),
+        ...(expected === null ? {} : { parentRevisionId: employeeExtensionRevisionId(expected) }),
+        installations,
+        createdAt: now,
+      })
+    })
+  }
+
+  override async getEmployeeExtensionRevision(
+    id: ReturnType<typeof employeeExtensionRevisionId>,
+  ): Promise<EmployeeExtensionRevisionRecord | undefined> {
+    await this.operationBoundary()
+    const db = this.database()
+    const row = one<ExtensionRevisionRow>(db.prepare('SELECT * FROM employee_extension_revisions WHERE id = ?'), id)
+    if (row === undefined) return undefined
+    const installations = all<ExtensionInstallationRow>(db.prepare(`
+      SELECT * FROM employee_extension_installations WHERE revision_id = ? ORDER BY ordinal
+    `), id)
+    return extensionRevisionRecord(row, installations)
   }
 
   override async createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord> {

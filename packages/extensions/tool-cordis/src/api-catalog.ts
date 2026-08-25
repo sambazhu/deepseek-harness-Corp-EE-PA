@@ -149,9 +149,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no configured root supplies that id.'],
       },
       {
-        signature: 'async mount(agentCtx: Context, id?: string): Promise<AgentPreset>',
+        signature: 'async mount(agentCtx: Context, id?: string, options?: AgentPresetMountOptions): Promise<AgentPreset>',
         description: 'Compose one agent from a preset: ensure the preset\'s standing mount, then parent the agent\'s scope key to it so the mount\'s registrations and listeners cover this agent.\n\nCall from the agent factory\'s `setup(agentCtx)`; a rejection there rolls the agent creation back, so a broken preset never yields a half-composed session.',
-        parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context.' }, { name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }],
+        parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context.' }, { name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }, { name: 'options', description: 'optional intermediate composition layer under the preset.' }],
         returns: 'the preset that was composed, for the caller to record.',
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
@@ -642,6 +642,49 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'employeeExtensionMarket',
+    summary: 'Approved catalog reader and employee-owned immutable revision publisher.',
+    description: 'Approved catalog reader and employee-owned immutable revision publisher.',
+    methods: [
+      {
+        signature: 'async listCatalog(kind: EnterpriseExtensionKind): Promise<EnterpriseExtensionCatalogRecord[]>',
+        description: 'List employee-visible records from one approved catalog collection.',
+        parameters: [{ name: 'kind', description: 'MCP or Skill collection.' }],
+        returns: 'catalog metadata with explicit runtime compatibility.',
+      },
+      {
+        signature: 'async install(principal: EnterprisePrincipal, input: InstallEmployeeExtensionInput): Promise<EmployeeExtensionRevisionRecord>',
+        description: 'Install or upgrade one approved record for future Sessions. The browser supplies no URL, command, transport, body, or runtime argument.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'input', description: 'owned assignment and catalog identity.' }],
+        returns: 'newly published immutable revision.',
+      },
+      {
+        signature: 'async remove(principal: EnterprisePrincipal, input: RemoveEmployeeExtensionInput): Promise<EmployeeExtensionRevisionRecord>',
+        description: 'Remove one owned installation from future Sessions while retaining every earlier immutable revision for existing Session recovery.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'input', description: 'owned assignment and installation identity.' }],
+        returns: 'newly published immutable revision.',
+      },
+      {
+        signature: 'async listInstalled(principal: EnterprisePrincipal, assistantId: EmployeeAssistantId): Promise<readonly EmployeeExtensionInstallation[]>',
+        description: 'Read the authenticated employee\'s current installed snapshot.',
+        parameters: [{ name: 'principal', description: 'authenticated active employee.' }, { name: 'assistantId', description: 'employee-owned assistant assignment.' }],
+        returns: 'current installation list, or an empty list before the first revision.',
+      },
+      {
+        signature: 'async mountRevision(agentCtx: Context, revisionId: EmployeeExtensionRevisionId, agentPreset: string): Promise<void>',
+        description: 'Compose the ownership-recorded revision between one unpublished Agent and its preset. The standing revision scope is shared by every live Session on that exact immutable snapshot.',
+        parameters: [{ name: 'agentCtx', description: 'unpublished Agent scope from the factory setup callback.' }, { name: 'revisionId', description: 'immutable revision recorded in Session ownership.' }, { name: 'agentPreset', description: 'ownership-recorded preset id.' }],
+        returns: 'after every Skill registration and MCP initial connection is ready.',
+      },
+    ],
+  },
+  {
+    key: 'employeeExtensionMarketWeb',
+    summary: 'Server-rendered employee self-service Consumer for the approved extension market.',
+    description: 'Server-rendered employee self-service Consumer for the approved extension market.',
+    methods: [],
+  },
+  {
     key: 'enterpriseAuth',
     summary: 'Corporate authentication Service Definition consumed by trusted channels.',
     description: 'Corporate authentication Service Definition consumed by trusted channels.',
@@ -779,6 +822,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Find one employee\'s assignment for an administrator-owned profile.',
         parameters: [{ name: 'employee', description: 'authenticated employee identity.' }, { name: 'profile', description: 'bot-selected assistant profile.' }],
         returns: 'the assignment, or `undefined` when the employee has not been assigned that profile.',
+      },
+      {
+        signature: 'abstract createEmployeeExtensionRevision(input: CreateEmployeeExtensionRevisionInput): Promise<EmployeeExtensionRevisionRecord>',
+        description: 'Atomically publish one complete immutable extension revision and move the employee assistant\'s pointer when its current revision still matches the caller\'s expected value.',
+        parameters: [{ name: 'input', description: 'assignment, compare-and-swap expectation, and complete snapshot.' }],
+        returns: 'the newly published immutable revision.',
+      },
+      {
+        signature: 'abstract getEmployeeExtensionRevision(id: EmployeeExtensionRevisionId): Promise<EmployeeExtensionRevisionRecord | undefined>',
+        description: 'Read one immutable extension revision by id.',
+        parameters: [{ name: 'id', description: 'revision identity recorded by an assignment or Session ownership.' }],
+        returns: 'the revision, or `undefined` when absent.',
       },
       {
         signature: 'abstract createEmployeeChannelAccount(input: CreateEmployeeChannelAccountInput): Promise<EmployeeChannelAccountRecord>',
@@ -3109,6 +3164,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AgentPreset {\n    readonly id: string;\n    readonly trust: PresetTrust;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly broken?: string;\n}',
   },
   {
+    name: 'AgentPresetMountOptions',
+    declaration: 'export interface AgentPresetMountOptions {\n    readonly parent?: ScopeKey;\n}',
+  },
+  {
     name: 'AgentSetup',
     declaration: 'export type AgentSetup = (agentCtx: Context) => AgentSetupCommit | Promise<AgentSetupCommit | void> | void;',
   },
@@ -3174,7 +3233,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssignEmployeeAssistantInput',
-    declaration: 'export interface AssignEmployeeAssistantInput {\n    readonly employeeId: EmployeeId;\n    readonly profileId: AssistantProfileId;\n    readonly extensionRevisionId?: EmployeeExtensionRevisionId;\n}',
+    declaration: 'export interface AssignEmployeeAssistantInput {\n    readonly employeeId: EmployeeId;\n    readonly profileId: AssistantProfileId;\n}',
   },
   {
     name: 'AssistantMessage',
@@ -3413,6 +3472,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateEmployeeChannelAccountInput {\n    readonly employeeId: EmployeeId;\n    readonly channelId: EnterpriseChannelId;\n    readonly channelAccountId: EnterpriseChannelAccountId;\n    readonly credentialRef: CredentialRef;\n}',
   },
   {
+    name: 'CreateEmployeeExtensionRevisionInput',
+    declaration: 'export interface CreateEmployeeExtensionRevisionInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly expectedCurrentRevisionId?: EmployeeExtensionRevisionId;\n    readonly installations: readonly EmployeeExtensionInstallation[];\n}',
+  },
+  {
     name: 'CreateEmployeeInput',
     declaration: 'export interface CreateEmployeeInput {\n    readonly displayName?: string;\n    readonly roles?: readonly EnterpriseRole[];\n}',
   },
@@ -3565,12 +3628,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type EmployeeChannelAccountState = \'pending\' | \'active\';',
   },
   {
+    name: 'EmployeeExtensionInstallation',
+    declaration: 'export type EmployeeExtensionInstallation = EmployeeMcpExtensionInstallation | EmployeeSkillExtensionInstallation;',
+  },
+  {
+    name: 'EmployeeExtensionInstallationBase',
+    declaration: 'export interface EmployeeExtensionInstallationBase {\n    readonly id: EmployeeExtensionInstallId;\n    readonly catalogId: EnterpriseExtensionCatalogId;\n    readonly name: string;\n    readonly version: string;\n}',
+  },
+  {
+    name: 'EmployeeExtensionInstallId',
+    declaration: 'export type EmployeeExtensionInstallId = Branded<\'EmployeeExtensionInstallId\'>;',
+  },
+  {
     name: 'EmployeeExtensionRevisionId',
     declaration: 'export type EmployeeExtensionRevisionId = Branded<\'EmployeeExtensionRevisionId\'>;',
   },
   {
+    name: 'EmployeeExtensionRevisionRecord',
+    declaration: 'export interface EmployeeExtensionRevisionRecord {\n    readonly id: EmployeeExtensionRevisionId;\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly employeeId: EmployeeId;\n    readonly parentRevisionId?: EmployeeExtensionRevisionId;\n    readonly installations: readonly EmployeeExtensionInstallation[];\n    readonly createdAt: number;\n}',
+  },
+  {
     name: 'EmployeeId',
     declaration: 'export type EmployeeId = Branded<\'EmployeeId\'>;',
+  },
+  {
+    name: 'EmployeeMcpExtensionInstallation',
+    declaration: 'export interface EmployeeMcpExtensionInstallation extends EmployeeExtensionInstallationBase {\n    readonly kind: \'mcp\';\n    readonly serverName: string;\n    readonly url: string;\n    readonly headers: Readonly<Record<string, CredentialRef>>;\n}',
   },
   {
     name: 'EmployeeProfileRecord',
@@ -3579,6 +3662,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EmployeeRecord',
     declaration: 'export interface EmployeeRecord {\n    readonly id: EmployeeId;\n    readonly status: EnterpriseRecordStatus;\n    readonly displayName?: string;\n    readonly roles: readonly EnterpriseRole[];\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'EmployeeSkillExtensionInstallation',
+    declaration: 'export interface EmployeeSkillExtensionInstallation extends EmployeeExtensionInstallationBase {\n    readonly kind: \'skill\';\n    readonly skillName: string;\n    readonly description: string;\n    readonly body: string;\n}',
   },
   {
     name: 'EmployeeWecomBindingView',
@@ -3619,6 +3706,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EnterpriseEmployeeProfile',
     declaration: 'export interface EnterpriseEmployeeProfile {\n    readonly displayName?: string;\n    readonly email?: string;\n    readonly departmentId?: EnterpriseDepartmentId;\n    readonly departmentName?: string;\n    readonly departmentPath: readonly EnterpriseDepartment[];\n}',
+  },
+  {
+    name: 'EnterpriseExtensionCatalogId',
+    declaration: 'export type EnterpriseExtensionCatalogId = Branded<\'EnterpriseExtensionCatalogId\'>;',
+  },
+  {
+    name: 'EnterpriseExtensionCatalogRecord',
+    declaration: 'export interface EnterpriseExtensionCatalogRecord {\n    readonly kind: EnterpriseExtensionKind;\n    readonly id: EnterpriseExtensionCatalogId;\n    readonly name: string;\n    readonly version: string;\n    readonly description?: string;\n    readonly category?: string;\n    readonly subcategory?: string;\n    readonly tags: readonly string[];\n    readonly active: boolean;\n    readonly compatibility: EnterpriseExtensionCompatibility;\n}',
+  },
+  {
+    name: 'EnterpriseExtensionCompatibility',
+    declaration: 'export type EnterpriseExtensionCompatibility = {\n    readonly compatible: true;\n} | {\n    readonly compatible: false;\n    readonly reason: string;\n};',
+  },
+  {
+    name: 'EnterpriseExtensionKind',
+    declaration: 'export type EnterpriseExtensionKind = \'mcp\' | \'skill\';',
   },
   {
     name: 'EnterpriseIdentitySubject',
@@ -3815,6 +3918,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InboxTarget',
     declaration: 'export type InboxTarget = \'next-turn\' | \'next-step\';',
+  },
+  {
+    name: 'InstallEmployeeExtensionInput',
+    declaration: 'export interface InstallEmployeeExtensionInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly kind: EnterpriseExtensionKind;\n    readonly catalogId: EnterpriseExtensionCatalogId;\n}',
   },
   {
     name: 'InvariantFailure',
@@ -4239,6 +4346,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RedactedSecret',
     declaration: 'export interface RedactedSecret {\n    path: string[];\n    set: boolean;\n}',
+  },
+  {
+    name: 'RemoveEmployeeExtensionInput',
+    declaration: 'export interface RemoveEmployeeExtensionInput {\n    readonly employeeAssistantId: EmployeeAssistantId;\n    readonly installId: EmployeeExtensionInstallId;\n}',
   },
   {
     name: 'ReplayEnvelope',

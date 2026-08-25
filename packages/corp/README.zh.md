@@ -13,6 +13,8 @@
 | [`enterprise-auth-ums/`](enterprise-auth-ums/README.md) | UMS 密码模式认证 provider | `enterpriseAuth` |
 | [`enterprise-directory/`](enterprise-directory/README.md) | 员工目录与权威 Session 所有权服务定义 | `enterpriseDirectory` |
 | [`enterprise-directory-sqlite/`](enterprise-directory-sqlite/README.md) | 独立单调 schema SQLite 目录 provider | `enterpriseDirectory` |
+| [`employee-extension-market/`](employee-extension-market/README.md) | 企业准入 MCP/Skill 目录与员工不可变安装修订 | `employeeExtensionMarket` |
+| [`enterprise-extension-market-web/`](enterprise-extension-market-web/README.md) | 经过认证的员工 MCP/Skill 市场操作页 | `employeeExtensionMarketWeb` |
 | [`enterprise-model-policy/`](enterprise-model-policy/README.md) | 管理员模型策略解析 provider | `enterpriseModelPolicies` |
 | [`enterprise-conversation/`](enterprise-conversation/README.md) | 经授权的企业 Agent 与 Session 生命周期 Consumer | `enterpriseConversations` |
 | [`channel-wecom/`](channel-wecom/README.md) | 企业微信智能机器人私聊传输、持久回执与 FIFO 路由 | `enterpriseWecomChannels` |

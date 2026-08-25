@@ -16,6 +16,8 @@ import {
   resolveProfileDir,
 } from '@deepseek-ai/dsh-app-boot'
 import EnterpriseWebSessionService from '@deepseek-ai/dsh-enterprise-web-auth'
+import EmployeeExtensionMarket from '@deepseek-ai/dsh-employee-extension-market'
+import EnterpriseExtensionMarketWeb from '@deepseek-ai/dsh-enterprise-extension-market-web'
 
 const roots: string[] = []
 
@@ -36,11 +38,14 @@ class FixtureEnterpriseDirectory extends Service {
 }
 
 class FixtureWebServer extends Service {
+  readonly routes: unknown[] = []
   constructor(ctx: Context) { super(ctx, 'webServer') }
-  register(_route: unknown): () => void { return () => {} }
+  register(route: unknown): () => void { this.routes.push(route); return () => {} }
   registerGuard(_guard: unknown): () => void { return () => {} }
   registerUpgradeGuard(_guard: unknown): () => void { return () => {} }
 }
+
+class FixtureNamedService extends Service {}
 
 describe('corporate employee bundle', () => {
   it('declares one complete corporate patch and its resolver dependency closure', () => {
@@ -61,10 +66,12 @@ describe('corporate employee bundle', () => {
       'enterprise-model-policy',
       'enterprise-auth',
       'enterprise-web-auth',
+      'employee-extension-market',
       'enterprise-conversations',
       'enterprise-wecom-channel',
       'enterprise-wecom-web',
       'enterprise-web-workbench',
+      'enterprise-extension-market-web',
       'enterprise-web-shell',
     ])
     for (const row of rows) expect(manifest.dependencies).toHaveProperty(String(row.name))
@@ -75,6 +82,10 @@ describe('corporate employee bundle', () => {
     })
     expect(rows.find(row => row.id === 'enterprise-web-auth')).toMatchObject({
       name: '@deepseek-ai/dsh-enterprise-web-auth',
+      config: {},
+    })
+    expect(rows.find(row => row.id === 'employee-extension-market')).toMatchObject({
+      name: '@deepseek-ai/dsh-employee-extension-market',
       config: {},
     })
   })
@@ -129,6 +140,72 @@ describe('corporate employee bundle', () => {
       expect(ctx.enterpriseWebSessions).toBeInstanceOf(EnterpriseWebSessionService)
     } finally {
       await ctx.fiber.dispose()
+    }
+  })
+
+  it('activates the composed employee extension market rows through the real Loader', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-corporate-market-loader-'))
+    roots.push(home)
+    const installAnchor = fileURLToPath(new URL('../../../../apps/cli/package.json', import.meta.url))
+    const previousMarketURL = process.env.DSH_CORP_EXTENSION_MARKET_BASE_URL
+    const previousProfileId = process.env.DSH_CORP_ASSISTANT_PROFILE_ID
+    process.env.DSH_CORP_EXTENSION_MARKET_BASE_URL = 'http://market.example/'
+    process.env.DSH_CORP_ASSISTANT_PROFILE_ID = '11111111-1111-4111-8111-111111111111'
+    try {
+      healProfilesModuleFallback(installAnchor, home)
+      const profile = loadProfile('test', 'corporate', installAnchor, home)
+      const rows = composeEntries(profile.layers.map(layer => layer.patches))
+      const marketRow = rows.find(candidate => candidate.id === 'employee-extension-market')
+      const webRow = rows.find(candidate => candidate.id === 'enterprise-extension-market-web')
+      if (marketRow === undefined || webRow === undefined) throw new Error('corporate profile must mount both extension market rows')
+
+      const ctx = new Context()
+      await ctx.plugin(FixtureNamedService, 'agentPresets')
+      await ctx.plugin(FixtureNamedService, 'credentials')
+      await ctx.plugin(FixtureEnterpriseDirectory)
+      await ctx.plugin(FixtureNamedService, 'skills')
+      await ctx.plugin(FixtureNamedService, 'tools')
+      await ctx.plugin(FixtureNamedService, 'enterpriseWebSessions')
+      await ctx.plugin(FixtureWebServer)
+      await ctx.plugin(Loader)
+      const modules = new Map<string, unknown>([
+        ['@deepseek-ai/dsh-employee-extension-market', EmployeeExtensionMarket],
+        ['@deepseek-ai/dsh-enterprise-extension-market-web', EnterpriseExtensionMarketWeb],
+      ])
+      ctx.loader.internal = {
+        version: 'v2',
+        async import(specifier: string) {
+          const plugin = modules.get(specifier)
+          if (plugin === undefined) throw new Error(`unexpected Loader import: ${specifier}`)
+          return plugin
+        },
+      } as unknown as NonNullable<typeof ctx.loader.internal>
+      try {
+        const marketConfig = marketRow.config as ConstructorParameters<typeof EmployeeExtensionMarket>[1]
+        const webConfig = webRow.config as ConstructorParameters<typeof EnterpriseExtensionMarketWeb>[1]
+        const marketEntryId = await ctx.loader.create({ name: marketRow.name, config: marketConfig })
+        await ctx.loader.await()
+        await ctx.loader.resolve(marketEntryId).fiber?.await()
+        expect(ctx.employeeExtensionMarket).toBeInstanceOf(EmployeeExtensionMarket)
+        expect(ctx.get('enterpriseDirectory')).toBeDefined()
+        expect(ctx.get('enterpriseWebSessions')).toBeDefined()
+        expect(ctx.get('webServer')).toBeDefined()
+        const webEntryId = await ctx.loader.create({ name: webRow.name, config: webConfig })
+        await ctx.loader.await()
+        const webEntry = ctx.loader.resolve(webEntryId)
+        expect(webEntry.disabled).toBe(false)
+        expect(webEntry.fiber).toBeDefined()
+        await webEntry.fiber?.await()
+        expect(webEntry.fiber?.runtime?.callback).toBe(EnterpriseExtensionMarketWeb)
+        expect((ctx.webServer as unknown as FixtureWebServer).routes).toHaveLength(3)
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    } finally {
+      if (previousMarketURL === undefined) delete process.env.DSH_CORP_EXTENSION_MARKET_BASE_URL
+      else process.env.DSH_CORP_EXTENSION_MARKET_BASE_URL = previousMarketURL
+      if (previousProfileId === undefined) delete process.env.DSH_CORP_ASSISTANT_PROFILE_ID
+      else process.env.DSH_CORP_ASSISTANT_PROFILE_ID = previousProfileId
     }
   })
 

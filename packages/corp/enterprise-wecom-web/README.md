@@ -16,5 +16,5 @@ The page contributes no model request content and therefore does not change cach
 
 ## Known Limitations and Deferred Work
 
-- The standard corporate Web shell links this page from the authenticated employee banner; MCP and skill management remain separate phases.
+- The standard corporate Web shell links this page from the authenticated employee banner.
 - The secret replacement flow intentionally requires unbind and a new provider-side verification.

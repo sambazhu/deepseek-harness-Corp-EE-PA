@@ -1,0 +1,7 @@
+{
+  "name": "employee-extension-market-example",
+  "description": "Keyless assembled employee extension revision snapshot",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module"
+}

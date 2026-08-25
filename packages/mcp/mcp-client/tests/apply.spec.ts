@@ -6,6 +6,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { Config } from '@deepseek-ai/dsh-mcp-client'
 
 // ---- Mock MCP SDK ----
@@ -236,6 +237,24 @@ describe('apply (plugin lifecycle)', () => {
 
     expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
     expect(other.tools.get('mcp__srv__remote')).toBeDefined()
+  })
+
+  it('lets separate scoped layers reuse one serverName without sharing tools', async () => {
+    const firstKey = { employee: 'first' }
+    const secondKey = { employee: 'second' }
+    const fiber = ctx.plugin(Object.assign(async (inner: Context) => {
+      const first = createScope(inner, firstKey)
+      const second = createScope(inner, secondKey)
+      await Promise.all([apply(first.ctx, stdioConfig), apply(second.ctx, stdioConfig)])
+      expect(scopeOf(first.ctx)).toBe(firstKey)
+      expect(inner.tools.get('mcp__srv__remote')).toBeUndefined()
+      expect(inner.tools.get('mcp__srv__remote', firstKey)).toBeDefined()
+      expect(inner.tools.get('mcp__srv__remote', secondKey)).toBeDefined()
+      await expect(apply(first.ctx, stdioConfig)).rejects.toThrow(/serverName "srv" is already in use/)
+    }, { inject: ['tools'] }))
+
+    await fiber
+    await fiber.dispose()
   })
 
   it('logs error and registers no tools when connect fails; dispose closes the client', async () => {

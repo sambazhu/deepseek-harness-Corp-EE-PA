@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-SQLite provider for `ctx.enterpriseDirectory`. Schema version 4 owns a separate monotonic-schema database, validates its application identity before use, enables foreign keys and durable journaling, persists authenticated employee profile snapshots separately from authorization roles, records one employee account per channel and permanent ownership after activation, atomically publishes channel bindings with Session ownership, and records inbound message processing through durable receipt transitions.
+SQLite provider for `ctx.enterpriseDirectory`. Schema version 5 owns a separate monotonic-schema database, validates its application identity before use, enables foreign keys and durable journaling, persists authenticated employee profile snapshots separately from authorization roles, atomically publishes immutable employee extension revisions, records one employee account per channel and permanent ownership after activation, atomically publishes channel bindings with Session ownership, and records inbound message processing through durable receipt transitions.
 
 Assigning an assistant materializes `<tenantRoot>/<employeeId>/workspace` before the assignment row becomes visible. The tenant root, employee directory, and workspace must each be a real directory rather than a symbolic link or another file type; the employee directory and workspace are normalized to mode `0700`. Repeating an assignment repairs a missing canonical workspace, while a persisted assignment pointing outside the configured tenant root is rejected.
 

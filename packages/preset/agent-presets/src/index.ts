@@ -24,7 +24,7 @@
 import { stat } from 'node:fs/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { bindScopeParent, createScope, scopeOf, type Scope, type ScopeKey, type ScopeParentBinding } from '@deepseek-ai/dsh-scope'
+import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeParentOf, type Scope, type ScopeKey, type ScopeParentBinding } from '@deepseek-ai/dsh-scope'
 // Type-only: resolves the `agent/created` lifecycle event this service watches.
 import type {} from '@deepseek-ai/dsh-agent'
 import { settingsNamespace, type SettingsScope, type default as SettingsService } from '@deepseek-ai/dsh-settings'
@@ -70,6 +70,12 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     agentPresets: AgentPresets
   }
+}
+
+/** Optional intermediate composition layer placed between one agent and its preset. */
+export interface AgentPresetMountOptions {
+  /** Immediate parent whose ancestry must contain the selected preset mount. */
+  readonly parent?: ScopeKey
 }
 
 /**
@@ -269,21 +275,26 @@ export class AgentPresets extends Service {
    * session.
    * @param agentCtx - the agent's scope context.
    * @param id - the preset id, or `undefined` for {@link defaultId}.
+   * @param options - optional intermediate composition layer under the preset.
    * @returns the preset that was composed, for the caller to record.
    * @throws when the preset is unknown or its composition is unusable.
    */
-  async mount(agentCtx: Context, id?: string): Promise<AgentPreset> {
+  async mount(agentCtx: Context, id?: string, options?: AgentPresetMountOptions): Promise<AgentPreset> {
     const agentKey = scopeOf(agentCtx)
     if (agentKey === undefined) {
       throw new Error('agent-presets: refusing to compose an unscoped context; the scope key is what joins an agent to its preset')
     }
     const preset = await this.resolveMountable(id)
     const standing = await this.ensureStanding(preset)
+    const parent = options?.parent ?? standing.key
+    if (!scopeChainOf(parent).includes(standing.key)) {
+      throw new Error(`agent-presets: intermediate composition for "${preset.id}" is not parented to that preset`)
+    }
     // The one bind of this agent's ancestry. The binding is the only re-link
     // authority, held privately so nothing outside this roster can move a
     // composed agent to another preset; a later recompose layer re-links
     // through it under the caller-owned blank-session contract.
-    this.bindings.set(agentKey, bindScopeParent(agentKey, standing.key))
+    this.bindings.set(agentKey, bindScopeParent(agentKey, parent))
     return preset
   }
 
@@ -320,7 +331,13 @@ export class AgentPresets extends Service {
     }
     const standing = standingMountFor(parentCtx)
     if (standing === undefined) return undefined
-    this.bindings.set(agentKey, bindScopeParent(agentKey, standing.key))
+    const parentKey = scopeOf(parentCtx)
+    /* v8 ignore next -- standingMountFor can resolve only a scoped parent context. */
+    if (parentKey === undefined) throw new Error('agent-presets: composed parent has no scope key')
+    const compositionKey = scopeParentOf(parentKey)
+    /* v8 ignore next -- a standing mount in the parent chain requires an immediate composition parent. */
+    if (compositionKey === undefined) throw new Error('agent-presets: composed parent has no composition layer')
+    this.bindings.set(agentKey, bindScopeParent(agentKey, compositionKey))
     return standing.presetId
   }
 

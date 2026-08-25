@@ -25,4 +25,4 @@ The service adds no prompt prefix and therefore does not invalidate the KV cache
 ## Known Limitations and Deferred Work
 
 - The first API accepts text follow-ups and returns the last assistant text from the selected completed turn. Channel adapters own attachments, formatting, delivery, and retry policy.
-- Extension-revision records are preserved in ownership; their runtime composition provider is delivered in a later branch.
+- A recorded extension revision is mounted before Agent publication. A missing revision or unavailable extension runtime fails setup and rolls back the ownership reservation.

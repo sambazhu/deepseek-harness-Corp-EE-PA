@@ -15,7 +15,9 @@ import {
   enterpriseInboundMessageId,
   assistantProfileId,
   employeeAssistantId,
+  employeeExtensionInstallId,
   employeeExtensionRevisionId,
+  enterpriseExtensionCatalogId,
   enterpriseDepartmentId,
   employeeId,
   identitySubjectId,
@@ -578,7 +580,7 @@ describe('SQLite enterprise directory', () => {
     )).resolves.toBeUndefined()
   })
 
-  it('returns profiles and extension revisions and rejects invalid assignment sources', async () => {
+  it('publishes immutable extension revisions and snapshots them into new Sessions', async () => {
     const store = await directory()
     const employee = await store.createEmployee()
     const profile = await store.createAssistantProfile({
@@ -587,28 +589,150 @@ describe('SQLite enterprise directory', () => {
       modelPolicyId: modelPolicyId('default'),
     })
     expect(await store.getAssistantProfile(profile.id)).toEqual(profile)
-    const revision = employeeExtensionRevisionId('00000000-0000-4000-8000-000000000004')
-    const assistant = await store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id, extensionRevisionId: revision })
-    expect(await store.getEmployeeAssistant(assistant.id)).toMatchObject({ extensionRevisionId: revision })
+    const assistant = await store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })
+    const first = await store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [
+        {
+          id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000004'),
+          kind: 'mcp',
+          catalogId: enterpriseExtensionCatalogId('market-mcp'),
+          name: 'Knowledge MCP',
+          version: '1.0.0',
+          serverName: 'knowledge',
+          url: 'http://mcp.internal.example/service',
+          headers: { Authorization: credentialRef('DSH_EMPLOYEE_MCP_KEY') },
+        },
+        {
+          id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000005'),
+          kind: 'skill',
+          catalogId: enterpriseExtensionCatalogId('market-skill'),
+          name: 'Research Skill',
+          version: '2.0.0',
+          skillName: 'market-research',
+          description: 'Research internal sources',
+          body: '# Research\n\nUse approved sources.',
+        },
+      ],
+    })
+    expect(await store.getEmployeeAssistant(assistant.id)).toMatchObject({ extensionRevisionId: first.id })
+    await expect(store.getEmployeeExtensionRevision(first.id)).resolves.toEqual(first)
+    const second = await store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      expectedCurrentRevisionId: first.id,
+      installations: first.installations.slice(1),
+    })
+    expect(second).toMatchObject({ parentRevisionId: first.id })
+    await expect(store.getEmployeeExtensionRevision(second.id)).resolves.toEqual(second)
+    await expect(store.getEmployeeExtensionRevision(first.id)).resolves.toEqual(first)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      expectedCurrentRevisionId: first.id,
+      installations: [],
+    })).rejects.toMatchObject({ code: 'conflict' })
     const reservation = await store.reserveSessionOwnership({
       sessionId: SessionId('revision-session'),
       employeeAssistantId: assistant.id,
       channelId: enterpriseChannelId('web'),
     })
-    expect(reservation.ownership).toMatchObject({ extensionRevisionId: revision })
+    expect(reservation.ownership).toMatchObject({ extensionRevisionId: second.id })
     reservation.commit()
     await expect(store.listSessionOwnership(employee.id)).resolves.toEqual([
-      expect.objectContaining({ sessionId: 'revision-session', extensionRevisionId: revision }),
+      expect.objectContaining({ sessionId: 'revision-session', extensionRevisionId: second.id }),
     ])
 
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      expectedCurrentRevisionId: second.id,
+      installations: [first.installations[0]!, first.installations[0]!],
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      expectedCurrentRevisionId: second.id,
+      installations: [
+        first.installations[1]!,
+        { ...first.installations[1]!, id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000012') },
+      ],
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.getEmployeeExtensionRevision(employeeExtensionRevisionId('00000000-0000-4000-8000-000000000006')))
+      .resolves.toBeUndefined()
+
+  })
+
+  it('rejects invalid assignment sources and extension snapshots', async () => {
+    const store = await directory()
+    const employee = await store.createEmployee()
+    const profile = await store.createAssistantProfile({
+      displayName: 'Assistant',
+      agentPreset: 'standard',
+      modelPolicyId: modelPolicyId('default'),
+    })
+    const assistant = await store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })
+    const base = {
+      id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000007'),
+      kind: 'mcp' as const,
+      catalogId: enterpriseExtensionCatalogId('market-mcp'),
+      name: 'Knowledge MCP',
+      version: '1.0.0',
+      serverName: 'knowledge',
+      url: 'http://mcp.internal.example/service',
+      headers: {},
+    }
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{ ...base, url: 'ftp://mcp.internal.example/service' }],
+    })).rejects.toThrow(/absolute http or https URL/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{ ...base, url: 'relative' }],
+    })).rejects.toThrow(/absolute http or https URL/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{ ...base, name: '' }],
+    })).rejects.toThrow(/must be trimmed, non-empty/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{ ...base, serverName: 'bad server' }],
+    })).rejects.toThrow(/serverName/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{ ...base, headers: { 'Bad Header': credentialRef('BAD_HEADER') } }],
+    })).rejects.toThrow(/header name/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{
+        id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000010'),
+        kind: 'skill',
+        catalogId: enterpriseExtensionCatalogId('bad-skill-name'),
+        name: 'Bad Skill Name',
+        version: '1',
+        skillName: 'Bad Skill Name',
+        description: 'Invalid runtime name',
+        body: '# Invalid',
+      }],
+    })).rejects.toThrow(/skillName/)
+    await expect(store.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{
+        id: employeeExtensionInstallId('00000000-0000-4000-8000-000000000011'),
+        kind: 'skill',
+        catalogId: enterpriseExtensionCatalogId('oversize-skill'),
+        name: 'Oversize Skill',
+        version: '1',
+        skillName: 'oversize-skill',
+        description: 'Oversize runtime body',
+        body: 'x'.repeat(1_048_577),
+      }],
+    })).rejects.toThrow(/at most 1048576 bytes/)
+
     await expect(store.assignEmployeeAssistant({
-      employeeId: employeeId('00000000-0000-4000-8000-000000000005'),
+      employeeId: employeeId('00000000-0000-4000-8000-000000000008'),
       profileId: profile.id,
     })).rejects.toMatchObject({ code: 'not-found' })
     const second = await store.createEmployee()
     await expect(store.assignEmployeeAssistant({
       employeeId: second.id,
-      profileId: assistantProfileId('00000000-0000-4000-8000-000000000006'),
+      profileId: assistantProfileId('00000000-0000-4000-8000-000000000009'),
     })).rejects.toMatchObject({ code: 'not-found' })
     await store.setEmployeeStatus(second.id, 'disabled')
     await expect(store.assignEmployeeAssistant({ employeeId: second.id, profileId: profile.id }))

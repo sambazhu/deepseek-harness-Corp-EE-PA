@@ -11,6 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {
   AssistantProfileId,
   EmployeeAssistantId,
+  EmployeeExtensionInstallId,
   EmployeeExtensionRevisionId,
   EmployeeId,
   EnterpriseChannelAccountId,
@@ -18,6 +19,7 @@ import type {
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
   EnterpriseInboundMessageId,
+  EnterpriseExtensionCatalogId,
   EnterpriseEmployeeProfile,
   EnterprisePrincipal,
   EnterpriseRole,
@@ -28,6 +30,7 @@ import type {
 export type {
   AssistantProfileId,
   EmployeeAssistantId,
+  EmployeeExtensionInstallId,
   EmployeeExtensionRevisionId,
   EmployeeId,
   EnterpriseChannelAccountId,
@@ -35,6 +38,7 @@ export type {
   EnterpriseChannelId,
   EnterpriseIdentitySubject,
   EnterpriseInboundMessageId,
+  EnterpriseExtensionCatalogId,
   EnterpriseEmployeeProfile,
   EnterprisePrincipal,
   EnterpriseRole,
@@ -110,6 +114,66 @@ export interface EmployeeAssistantRecord {
   readonly createdAt: number
   /** Last administrative update time in Unix epoch milliseconds. */
   readonly updatedAt: number
+}
+
+/** Catalog extension kinds that one immutable employee revision can contain. */
+export type EmployeeExtensionKind = 'mcp' | 'skill'
+
+/** Shared immutable identity and presentation fields for one installed catalog entry. */
+export interface EmployeeExtensionInstallationBase {
+  /** Stable installation identity preserved across upgrades. */
+  readonly id: EmployeeExtensionInstallId
+  /** Catalog record selected by the authenticated employee. */
+  readonly catalogId: EnterpriseExtensionCatalogId
+  /** Catalog name snapshotted when this revision was created. */
+  readonly name: string
+  /** Catalog version snapshotted when this revision was created. */
+  readonly version: string
+}
+
+/** Streamable HTTP MCP configuration snapshotted from the enterprise catalog. */
+export interface EmployeeMcpExtensionInstallation extends EmployeeExtensionInstallationBase {
+  /** Selects MCP runtime composition. */
+  readonly kind: 'mcp'
+  /** Stable model-facing server namespace derived from the catalog record. */
+  readonly serverName: string
+  /** Catalog-approved Streamable HTTP endpoint. */
+  readonly url: string
+  /** Employee-owned credential references resolved only while composing this installation. */
+  readonly headers: Readonly<Record<string, CredentialRef>>
+}
+
+/** Body-only Skill configuration snapshotted from the enterprise catalog. */
+export interface EmployeeSkillExtensionInstallation extends EmployeeExtensionInstallationBase {
+  /** Selects Skill runtime composition. */
+  readonly kind: 'skill'
+  /** Stable kebab-case runtime identity derived from the catalog record. */
+  readonly skillName: string
+  /** Catalog description used by the scoped Skill registry. */
+  readonly description: string
+  /** Exact catalog Markdown retained by this immutable revision. */
+  readonly body: string
+}
+
+/** One immutable installed extension entry. */
+export type EmployeeExtensionInstallation =
+  | EmployeeMcpExtensionInstallation
+  | EmployeeSkillExtensionInstallation
+
+/** Immutable extension composition selected for one employee assistant. */
+export interface EmployeeExtensionRevisionRecord {
+  /** Revision identity snapshotted into new Session ownership. */
+  readonly id: EmployeeExtensionRevisionId
+  /** Employee assistant whose current pointer once selected this revision. */
+  readonly employeeAssistantId: EmployeeAssistantId
+  /** Owning employee denormalized for authorization. */
+  readonly employeeId: EmployeeId
+  /** Revision this complete snapshot replaced, absent for the first revision. */
+  readonly parentRevisionId?: EmployeeExtensionRevisionId
+  /** Complete immutable installation set. */
+  readonly installations: readonly EmployeeExtensionInstallation[]
+  /** Creation time in Unix epoch milliseconds. */
+  readonly createdAt: number
 }
 
 /** One employee-owned external channel account with a credential reference. */
@@ -206,8 +270,16 @@ export interface AssignEmployeeAssistantInput {
   readonly employeeId: EmployeeId
   /** Administrator profile to assign. */
   readonly profileId: AssistantProfileId
-  /** Active immutable employee-extension revision, when one exists. */
-  readonly extensionRevisionId?: EmployeeExtensionRevisionId
+}
+
+/** Compare-and-swap input for publishing one complete immutable extension revision. */
+export interface CreateEmployeeExtensionRevisionInput {
+  /** Employee assistant whose future Sessions select the new revision. */
+  readonly employeeAssistantId: EmployeeAssistantId
+  /** Exact current revision expected by the caller; absent requires no current revision. */
+  readonly expectedCurrentRevisionId?: EmployeeExtensionRevisionId
+  /** Complete replacement installation snapshot. */
+  readonly installations: readonly EmployeeExtensionInstallation[]
 }
 
 /** Input for registering one pending employee-owned channel account. */
@@ -527,6 +599,22 @@ export abstract class EnterpriseDirectory extends Service {
    * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
    */
   abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+  /**
+   * Atomically publish one complete immutable extension revision and move the
+   * employee assistant's pointer when its current revision still matches the
+   * caller's expected value.
+   * @param input - assignment, compare-and-swap expectation, and complete snapshot.
+   * @returns the newly published immutable revision.
+   */
+  abstract createEmployeeExtensionRevision(input: CreateEmployeeExtensionRevisionInput): Promise<EmployeeExtensionRevisionRecord>
+
+  /**
+   * Read one immutable extension revision by id.
+   * @param id - revision identity recorded by an assignment or Session ownership.
+   * @returns the revision, or `undefined` when absent.
+   */
+  abstract getEmployeeExtensionRevision(id: EmployeeExtensionRevisionId): Promise<EmployeeExtensionRevisionRecord | undefined>
 
   /**
    * Register one pending channel account for an authenticated employee. Each

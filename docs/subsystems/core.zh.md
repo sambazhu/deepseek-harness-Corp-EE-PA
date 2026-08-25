@@ -424,10 +424,11 @@ async resolve(id?: string): Promise<AgentPreset>
  * session.
  * @param agentCtx - the agent's scope context.
  * @param id - the preset id, or `undefined` for {@link defaultId}.
+ * @param options - optional intermediate composition layer under the preset.
  * @returns the preset that was composed, for the caller to record.
  * @throws when the preset is unknown or its composition is unusable.
  */
-async mount(agentCtx: Context, id?: string): Promise<AgentPreset>
+async mount(agentCtx: Context, id?: string, options?: AgentPresetMountOptions): Promise<AgentPreset>
 
 /**
  * Join one agent to the SAME standing composition another already runs on.
@@ -556,7 +557,7 @@ async standingKeyFor(id?: string): Promise<ScopeKey>
 
 Types: [ScopeKey](scope.md)
 
-Source: [`packages/preset/agent-presets/src/index.ts:82`](../../packages/preset/agent-presets/src/index.ts)
+Source: [`packages/preset/agent-presets/src/index.ts:88`](../../packages/preset/agent-presets/src/index.ts)
 
 <a id="ctxagents--agentregistry"></a>
 

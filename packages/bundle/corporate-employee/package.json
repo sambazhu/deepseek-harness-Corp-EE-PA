@@ -44,6 +44,8 @@
     "@deepseek-ai/dsh-enterprise-auth-ums": "workspace:^",
     "@deepseek-ai/dsh-enterprise-conversation": "workspace:^",
     "@deepseek-ai/dsh-enterprise-directory-sqlite": "workspace:^",
+    "@deepseek-ai/dsh-employee-extension-market": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-extension-market-web": "workspace:^",
     "@deepseek-ai/dsh-enterprise-model-policy": "workspace:^",
     "@deepseek-ai/dsh-enterprise-web-auth": "workspace:^",
     "@deepseek-ai/dsh-enterprise-web-shell": "workspace:^",

@@ -47,6 +47,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/corp/enterprise-identity': { kind: 'none', reason: 'Host-only immutable identity and authorization values; registers nothing model-facing.' },
   'packages/corp/enterprise-directory': { kind: 'none', reason: 'Host-only authorization, composition, and Session-ownership service; registers nothing model-facing.' },
   'packages/corp/enterprise-directory-sqlite': { kind: 'none', reason: 'Host-only persistence provider for the corporate directory; registers nothing model-facing.' },
+  'packages/corp/enterprise-extension-market-web': { kind: 'none', reason: 'Host-only employee market controls; the scoped runtime owns model-visible tools and Skill content.' },
   'packages/corp/enterprise-model-policy': { kind: 'indirect', reason: 'Host-only administrator routing selects the adapter and model while request assembly owns model-visible content.' },
   'packages/corp/enterprise-wecom-web': { kind: 'none', reason: 'Host-only employee bot binding surface; credentials and verification state never enter model context.' },
   'packages/corp/enterprise-web-auth': { kind: 'none', reason: 'Host-only browser authentication and request guards; registers nothing model-facing.' },

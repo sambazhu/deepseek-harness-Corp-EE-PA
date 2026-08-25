@@ -31,6 +31,7 @@
     "@deepseek-ai/dsh-agent": "workspace:^",
     "@deepseek-ai/dsh-agent-presets": "workspace:^",
     "@deepseek-ai/dsh-enterprise-directory": "workspace:^",
+    "@deepseek-ai/dsh-employee-extension-market": "workspace:^",
     "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
     "@deepseek-ai/dsh-enterprise-model-policy": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",

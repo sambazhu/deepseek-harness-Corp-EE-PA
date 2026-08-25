@@ -171,6 +171,8 @@
     { "path": "./packages/corp/enterprise-auth-ums" },
     { "path": "./packages/corp/enterprise-directory" },
     { "path": "./packages/corp/enterprise-directory-sqlite" },
+    { "path": "./packages/corp/employee-extension-market" },
+    { "path": "./packages/corp/enterprise-extension-market-web" },
     { "path": "./packages/corp/enterprise-model-policy" },
     { "path": "./packages/corp/enterprise-conversation" },
     { "path": "./packages/corp/enterprise-web-auth" },

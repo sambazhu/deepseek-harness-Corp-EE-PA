@@ -62,6 +62,7 @@ export function EnterpriseIdentityBanner({ t }: BannerProps) {
   return (
     <div className={css.banner} data-enterprise-identity-banner="">
       <span className={css.greeting}>{greeting}</span>
+      <a className={css.link} href="/corp/extensions">{t('extensionMarket')}</a>
       <a className={css.link} href="/corp/wecom">{t('wecom')}</a>
       <form action="/corp/auth/logout" method="post">
         <button className={css.button} type="submit">{t('logout')}</button>

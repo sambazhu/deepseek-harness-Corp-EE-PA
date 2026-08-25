@@ -58,7 +58,9 @@ describe('SQLite enterprise directory schema', () => {
   it('rejects the pre-profile schema instead of migrating it silently', async () => {
     const path = await temporaryDatabase('version-3.sqlite')
     seed(path, `PRAGMA application_id = ${ENTERPRISE_DIRECTORY_APPLICATION_ID}; PRAGMA user_version = 3`)
-    await expect(openDirectoryDatabase(path, 'wal')).rejects.toThrow(/schema version 3, incompatible with this build \(4\)/)
+    await expect(openDirectoryDatabase(path, 'wal')).rejects.toThrow(
+      `schema version 3, incompatible with this build (${String(ENTERPRISE_DIRECTORY_SCHEMA_VERSION)})`,
+    )
   })
 
   it('rejects an incompatible application identity', async () => {

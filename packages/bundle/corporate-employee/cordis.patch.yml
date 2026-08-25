@@ -35,6 +35,10 @@
       name: '@deepseek-ai/dsh-enterprise-web-auth'
       config: {}
 
+    - id: employee-extension-market
+      name: '@deepseek-ai/dsh-employee-extension-market'
+      config: {}
+
     - id: enterprise-conversations
       name: '@deepseek-ai/dsh-enterprise-conversation'
 
@@ -48,6 +52,11 @@
 
     - id: enterprise-web-workbench
       name: '@deepseek-ai/dsh-enterprise-web-workbench'
+      config:
+        assistantProfileId: !!js process.env.DSH_CORP_ASSISTANT_PROFILE_ID
+
+    - id: enterprise-extension-market-web
+      name: '@deepseek-ai/dsh-enterprise-extension-market-web'
       config:
         assistantProfileId: !!js process.env.DSH_CORP_ASSISTANT_PROFILE_ID
 

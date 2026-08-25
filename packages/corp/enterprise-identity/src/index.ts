@@ -28,6 +28,10 @@ export type EnterpriseInboundMessageId = Branded<'EnterpriseInboundMessageId'>
 export type ModelPolicyId = Branded<'ModelPolicyId'>
 /** Immutable employee-extension revision identity. */
 export type EmployeeExtensionRevisionId = Branded<'EmployeeExtensionRevisionId'>
+/** Stable identity of one employee-installed catalog entry across revisions. */
+export type EmployeeExtensionInstallId = Branded<'EmployeeExtensionInstallId'>
+/** Provider-local record identity from the configured enterprise extension catalog. */
+export type EnterpriseExtensionCatalogId = Branded<'EnterpriseExtensionCatalogId'>
 /** Provider-local department identity retained only as display metadata. */
 export type EnterpriseDepartmentId = Branded<'EnterpriseDepartmentId'>
 
@@ -222,4 +226,22 @@ export function modelPolicyId(value: string): ModelPolicyId {
  */
 export function employeeExtensionRevisionId(value: string): EmployeeExtensionRevisionId {
   return uuidId<'EmployeeExtensionRevisionId'>('employee extension revision id', value)
+}
+
+/**
+ * Validate and brand an employee-extension installation id.
+ * @param value - installation UUID minted by the employee extension service.
+ * @returns the branded installation id.
+ */
+export function employeeExtensionInstallId(value: string): EmployeeExtensionInstallId {
+  return uuidId<'EmployeeExtensionInstallId'>('employee extension install id', value)
+}
+
+/**
+ * Validate and brand one enterprise-catalog record identity.
+ * @param value - provider-issued opaque catalog identity.
+ * @returns the branded catalog identity.
+ */
+export function enterpriseExtensionCatalogId(value: string): EnterpriseExtensionCatalogId {
+  return channelExternalId<'EnterpriseExtensionCatalogId'>('enterprise extension catalog id', value)
 }

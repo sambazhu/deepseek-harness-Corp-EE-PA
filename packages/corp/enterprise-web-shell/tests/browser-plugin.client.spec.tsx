@@ -17,6 +17,7 @@ const t = (key: string, params?: Record<string, unknown>): string => {
     return `${String(params?.name)} 员工，${String(params?.primary)} 一级部门，${String(params?.secondary)} 二级部门，欢迎您`
   }
   if (key === 'wecom') return '企微机器人'
+  if (key === 'extensionMarket') return 'MCP/Skills 市场'
   return '退出'
 }
 
@@ -46,6 +47,7 @@ describe('enterprise Web shell browser half', () => {
         greeting: '{name} 员工，欢迎您',
         greetingPrimary: '{name} 员工，{primary} 一级部门，欢迎您',
         greetingPrimarySecondary: '{name} 员工，{primary} 一级部门，{secondary} 二级部门，欢迎您',
+        extensionMarket: 'MCP/Skills 市场',
         wecom: '企微机器人',
         logout: '退出',
       },
@@ -53,6 +55,7 @@ describe('enterprise Web shell browser half', () => {
         greeting: 'Welcome, {name}',
         greetingPrimary: 'Welcome, {name} — {primary}',
         greetingPrimarySecondary: 'Welcome, {name} — {primary} / {secondary}',
+        extensionMarket: 'MCP/Skills market',
         wecom: 'WeCom bot',
         logout: 'Sign out',
       },
@@ -76,6 +79,7 @@ describe('enterprise Web shell browser half', () => {
     vi.stubGlobal('fetch', fetch)
     const view = render(<EnterpriseIdentityBanner t={t as never} />)
     await waitFor(() => { expect(view.getByText('朱春霖 员工，五矿证券 一级部门，信息技术部 二级部门，欢迎您')).toBeDefined() })
+    expect(view.getByRole('link', { name: 'MCP/Skills 市场' }).getAttribute('href')).toBe('/corp/extensions')
     expect(view.getByRole('link', { name: '企微机器人' }).getAttribute('href')).toBe('/corp/wecom')
     const button = view.getByRole('button', { name: '退出' })
     expect(button.closest('form')?.getAttribute('action')).toBe('/corp/auth/logout')

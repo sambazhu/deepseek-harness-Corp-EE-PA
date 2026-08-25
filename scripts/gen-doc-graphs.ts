@@ -113,7 +113,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Corporate identity and Session ownership authority',
     mode: 'seam',
     implementations: ['enterprise-directory-sqlite'],
-    consumers: ['enterprise-conversation', 'enterprise-web-auth', 'enterprise-web-workbench', 'channel-wecom'],
+    consumers: [
+      'enterprise-conversation',
+      'enterprise-web-auth',
+      'enterprise-web-workbench',
+      'employee-extension-market',
+      'enterprise-extension-market-web',
+      'channel-wecom',
+    ],
     note: 'Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership.',
   },
   {
@@ -122,6 +129,21 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Administrator-owned corporate model policies',
     mode: 'core',
     note: 'Resolves the model-policy id recorded in Session ownership to the provider and model selection used by corporate Agent creation and cold resume.',
+  },
+  {
+    key: 'employeeExtensionMarket',
+    pkg: 'employee-extension-market',
+    title: 'Approved employee MCP and Skill installation runtime',
+    mode: 'core',
+    consumers: ['enterprise-conversation', 'enterprise-extension-market-web'],
+    note: 'Reads the internal catalog, publishes immutable installation revisions, and mounts the Session-recorded revision between an Agent and its preset.',
+  },
+  {
+    key: 'employeeExtensionMarketWeb',
+    pkg: 'enterprise-extension-market-web',
+    title: 'Authenticated employee extension market page',
+    mode: 'core',
+    note: 'Lists approved catalog metadata and submits catalog ids through the current employee principal; runtime fields remain server-owned.',
   },
   {
     key: 'enterpriseConversations',
@@ -136,7 +158,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'enterprise-web-auth',
     title: 'Authenticated corporate Web session service',
     mode: 'core',
-    consumers: ['enterprise-web-workbench', 'enterprise-wecom-web'],
+    consumers: ['enterprise-web-workbench', 'enterprise-wecom-web', 'enterprise-extension-market-web'],
     note: 'Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run.',
   },
   {

@@ -16,9 +16,13 @@ flowchart LR
   pkg_enterprise_directory_sqlite["enterprise-directory-sqlite"]
   pkg_enterprise_conversation["enterprise-conversation"]
   pkg_enterprise_web_workbench["enterprise-web-workbench"]
+  pkg_employee_extension_market["employee-extension-market"]
+  pkg_enterprise_extension_market_web["enterprise-extension-market-web"]
   pkg_channel_wecom["channel-wecom"]
   pkg_enterprise_model_policy["enterprise-model-policy"]
   svc_enterpriseModelPolicies["ctx.enterpriseModelPolicies<br/>Administrator-owned corporate model policies"]
+  svc_employeeExtensionMarket["ctx.employeeExtensionMarket<br/>Approved employee MCP and Skill installation runtime"]
+  svc_employeeExtensionMarketWeb["ctx.employeeExtensionMarketWeb<br/>Authenticated employee extension market page"]
   svc_enterpriseConversations["ctx.enterpriseConversations<br/>Authorized employee conversation service"]
   svc_enterpriseWebSessions["ctx.enterpriseWebSessions<br/>Authenticated corporate Web session service"]
   pkg_enterprise_wecom_web["enterprise-wecom-web"]
@@ -245,11 +249,13 @@ flowchart LR
   pkg_directory_picker_browse --> svc_directoryPicker
   pkg_directory_picker_native --> svc_directoryPicker
   pkg_e2b --> svc_e2b
+  pkg_employee_extension_market --> svc_employeeExtensionMarket
   pkg_enterprise_auth --> svc_enterpriseAuth
   pkg_enterprise_auth_ums --> svc_enterpriseAuth
   pkg_enterprise_conversation --> svc_enterpriseConversations
   pkg_enterprise_directory --> svc_enterpriseDirectory
   pkg_enterprise_directory_sqlite --> svc_enterpriseDirectory
+  pkg_enterprise_extension_market_web --> svc_employeeExtensionMarketWeb
   pkg_enterprise_model_policy --> svc_enterpriseModelPolicies
   pkg_enterprise_web_auth --> svc_enterpriseWebSessions
   pkg_enterprise_web_workbench --> svc_enterpriseWebWorkbench
@@ -354,13 +360,18 @@ flowchart LR
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_e2b --> pkg_fs_e2b
   svc_e2b --> pkg_subprocess_e2b
+  svc_employeeExtensionMarket --> pkg_enterprise_conversation
+  svc_employeeExtensionMarket --> pkg_enterprise_extension_market_web
   svc_enterpriseAuth --> pkg_enterprise_web_auth
   svc_enterpriseConversations --> pkg_channel_wecom
   svc_enterpriseConversations --> pkg_enterprise_web_workbench
   svc_enterpriseDirectory --> pkg_channel_wecom
+  svc_enterpriseDirectory --> pkg_employee_extension_market
   svc_enterpriseDirectory --> pkg_enterprise_conversation
+  svc_enterpriseDirectory --> pkg_enterprise_extension_market_web
   svc_enterpriseDirectory --> pkg_enterprise_web_auth
   svc_enterpriseDirectory --> pkg_enterprise_web_workbench
+  svc_enterpriseWebSessions --> pkg_enterprise_extension_market_web
   svc_enterpriseWebSessions --> pkg_enterprise_web_workbench
   svc_enterpriseWebSessions --> pkg_enterprise_wecom_web
   svc_enterpriseWecomChannels --> pkg_enterprise_wecom_web
@@ -460,10 +471,12 @@ flowchart LR
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.enterpriseAuth` | `seam` | [`enterprise-auth`](../packages/corp/enterprise-auth) | [`enterprise-auth-ums`](../packages/corp/enterprise-auth-ums) | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | The UMS provider validates employee credentials and keeps provider tokens inside a short-lived server-side grant; the Web adapter consumes only the trusted identity tuple. |
-| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`channel-wecom`](../packages/corp/channel-wecom) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
+| `ctx.enterpriseDirectory` | `seam` | [`enterprise-directory`](../packages/corp/enterprise-directory) | [`enterprise-directory-sqlite`](../packages/corp/enterprise-directory-sqlite) | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-web-auth`](../packages/corp/enterprise-web-auth), [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`employee-extension-market`](../packages/corp/employee-extension-market), [`enterprise-extension-market-web`](../packages/corp/enterprise-extension-market-web), [`channel-wecom`](../packages/corp/channel-wecom) | - | Trusted adapters resolve authenticated subjects through the directory; the conversation service authorizes every Session operation against active ownership. |
 | `ctx.enterpriseModelPolicies` | `core` | [`enterprise-model-policy`](../packages/corp/enterprise-model-policy) | - | - | - | Resolves the model-policy id recorded in Session ownership to the provider and model selection used by corporate Agent creation and cold resume. |
+| `ctx.employeeExtensionMarket` | `core` | [`employee-extension-market`](../packages/corp/employee-extension-market) | - | [`enterprise-conversation`](../packages/corp/enterprise-conversation), [`enterprise-extension-market-web`](../packages/corp/enterprise-extension-market-web) | - | Reads the internal catalog, publishes immutable installation revisions, and mounts the Session-recorded revision between an Agent and its preset. |
+| `ctx.employeeExtensionMarketWeb` | `core` | [`enterprise-extension-market-web`](../packages/corp/enterprise-extension-market-web) | - | - | - | Lists approved catalog metadata and submits catalog ids through the current employee principal; runtime fields remain server-owned. |
 | `ctx.enterpriseConversations` | `core` | [`enterprise-conversation`](../packages/corp/enterprise-conversation) | - | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`channel-wecom`](../packages/corp/channel-wecom) | - | The sole corporate consumer of Agent and Session lifecycle operations; Web and WeCom adapters call this service with a directory-produced principal. |
-| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
+| `ctx.enterpriseWebSessions` | `core` | [`enterprise-web-auth`](../packages/corp/enterprise-web-auth) | - | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench), [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web), [`enterprise-extension-market-web`](../packages/corp/enterprise-extension-market-web) | - | Owns opaque browser login sessions, rechecks directory status on every request, and guards HTTP and upgrade dispatch before corporate Web routes run. |
 | `ctx.enterpriseWebWorkbench` | `core` | [`enterprise-web-workbench`](../packages/corp/enterprise-web-workbench) | - | - | - | Projects the standard Host API through the current employee principal, durable corporate Session ownership, and channel-specific write policy. |
 | `ctx.enterpriseWecomChannels` | `core` | [`channel-wecom`](../packages/corp/channel-wecom) | - | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | Runs official AI Bot WebSocket clients for employee-owned accounts, verifies pending bindings, admits durable receipts, and delegates exact FIFO turns to the corporate conversation service. |
 | `ctx.enterpriseWecomWeb` | `core` | [`enterprise-wecom-web`](../packages/corp/enterprise-wecom-web) | - | - | - | Lets the current UMS-authenticated employee register, verify, retry, and remove their one personal WeCom bot without exposing its secret. |

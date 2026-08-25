@@ -13,6 +13,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-enterprise-model-policy'
+import type {} from '@deepseek-ai/dsh-employee-extension-market'
 import type {
   AssistantProfileId,
   EmployeeAssistantId,
@@ -200,8 +201,7 @@ export class EnterpriseConversationService extends Service {
         /* v8 ignore next -- AgentFactory calls resume setup only after installing its unpublished Agent. */
         if (agent === undefined) throw new Error('enterprise conversation resume setup has no unpublished Agent')
         this.assertSessionComposition(agent, ownership)
-        this.installModelSelection(agentCtx, selection)
-        await this.ctx.agentPresets.mount(agentCtx, ownership.agentPreset)
+        await this.composeAgent(agentCtx, ownership, selection)
       },
     })
     this.handles.set(id, handle)
@@ -210,6 +210,26 @@ export class EnterpriseConversationService extends Service {
 
   private installModelSelection(agentCtx: Context, selection: ModelSelection): void {
     installModelSelection(agentCtx, { current: selection, assembled: undefined })
+  }
+
+  private async composeAgent(
+    agentCtx: Context,
+    ownership: Pick<SessionOwnershipRecord, 'agentPreset' | 'extensionRevisionId'>,
+    selection: ModelSelection,
+  ): Promise<void> {
+    this.installModelSelection(agentCtx, selection)
+    if (ownership.extensionRevisionId === undefined) {
+      await this.ctx.agentPresets.mount(agentCtx, ownership.agentPreset)
+      return
+    }
+    const market = this.ctx.get('employeeExtensionMarket')
+    if (market === undefined) {
+      throw new EnterpriseDirectoryError(
+        'invalid-state',
+        `Session extension revision "${ownership.extensionRevisionId}" requires the employee extension market runtime`,
+      )
+    }
+    await market.mountRevision(agentCtx, ownership.extensionRevisionId, ownership.agentPreset)
   }
 
   private assertSessionComposition(agent: Agent, ownership: SessionOwnershipRecord): void {
@@ -258,8 +278,7 @@ export class EnterpriseConversationService extends Service {
           agentPreset: reservation.ownership.agentPreset,
         },
         setup: async (agentCtx) => {
-          this.installModelSelection(agentCtx, selection)
-          await this.ctx.agentPresets.mount(agentCtx, reservation.ownership.agentPreset)
+          await this.composeAgent(agentCtx, reservation.ownership, selection)
           return { commit: () => { reservation.commit() } }
         },
       })
@@ -342,8 +361,7 @@ export class EnterpriseConversationService extends Service {
           agentPreset: resolution.ownership.agentPreset,
         },
         setup: async (agentCtx) => {
-          this.installModelSelection(agentCtx, selection)
-          await this.ctx.agentPresets.mount(agentCtx, resolution.ownership.agentPreset)
+          await this.composeAgent(agentCtx, resolution.ownership, selection)
           return { commit: () => { resolution.commit() } }
         },
       })

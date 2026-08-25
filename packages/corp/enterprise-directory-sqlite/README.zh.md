@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`ctx.enterpriseDirectory` 的 SQLite provider。Schema 版本 4 维护独立的单调版本数据库，使用前校验 application id，启用外键和持久化日志，把已认证员工资料快照与授权角色分开持久化，记录每名员工在每个渠道的唯一账号以及激活后的永久所有权。渠道绑定与 Session 所有权会原子发布，入站消息处理通过持久回执状态转换记录。
+`ctx.enterpriseDirectory` 的 SQLite provider。Schema 版本 5 维护独立的单调版本数据库，使用前校验 application id，启用外键和持久化日志，把已认证员工资料快照与授权角色分开持久化，原子发布不可变员工扩展 revision，记录每名员工在每个渠道的唯一账号以及激活后的永久所有权。渠道绑定与 Session 所有权会原子发布，入站消息处理通过持久回执状态转换记录。
 
 分配助理时，provider 会在分配记录可见之前创建 `<tenantRoot>/<employeeId>/workspace`。租户根、员工目录和 workspace 都必须是真实目录，不能是符号链接或其他文件类型；员工目录与 workspace 的权限会规范为 `0700`。重复执行分配会修复缺失的规范 workspace；如果持久化分配指向配置租户根之外，则拒绝使用。
 

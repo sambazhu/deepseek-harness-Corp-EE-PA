@@ -13,6 +13,8 @@ The deployable [`corporate` profile bundle](../bundle/corporate-employee/README.
 | [`enterprise-auth-ums/`](enterprise-auth-ums/README.md) | UMS password-grant authentication provider | `enterpriseAuth` |
 | [`enterprise-directory/`](enterprise-directory/README.md) | Employee directory and authoritative Session-ownership Service Definition | `enterpriseDirectory` |
 | [`enterprise-directory-sqlite/`](enterprise-directory-sqlite/README.md) | Separate monotonic-schema SQLite directory provider | `enterpriseDirectory` |
+| [`employee-extension-market/`](employee-extension-market/README.md) | Approved MCP/Skill catalog and immutable employee installation revisions | `employeeExtensionMarket` |
+| [`enterprise-extension-market-web/`](enterprise-extension-market-web/README.md) | Authenticated employee MCP/Skill market controls | `employeeExtensionMarketWeb` |
 | [`enterprise-model-policy/`](enterprise-model-policy/README.md) | Administrator model-policy resolver | `enterpriseModelPolicies` |
 | [`enterprise-conversation/`](enterprise-conversation/README.md) | Authorized corporate Agent and Session lifecycle Consumer | `enterpriseConversations` |
 | [`channel-wecom/`](channel-wecom/README.md) | WeCom AI Bot private-chat transport, durable receipts, and FIFO routing | `enterpriseWecomChannels` |

@@ -629,6 +629,30 @@ export interface Config {
 
 来源：[`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
 
+<a id="deepseek-aidsh-employee-extension-market"></a>
+
+## `@deepseek-ai/dsh-employee-extension-market`
+
+依赖：`agentPresets` · `credentials` · `enterpriseDirectory` · `skills` · `tools`
+
+```ts config-catalog
+/** Employee extension market plugin configuration. */
+export interface Config {
+  /** Base URL of the approved catalog; omitted resolves `DSH_CORP_EXTENSION_MARKET_BASE_URL`. */
+  readonly baseURL?: string
+  /** Optional credential reference sent as `X-API-Key` to catalog reads. */
+  readonly apiKeyRef?: string
+  /** Complete catalog request deadline in milliseconds. */
+  readonly requestTimeoutMs?: number
+  /** Maximum accepted response body size in bytes. */
+  readonly maxResponseBytes?: number
+  /** Per-call deadline for MCP tools composed from installed revisions. */
+  readonly mcpToolCallTimeoutMs?: number
+}
+```
+
+来源：[`packages/corp/employee-extension-market/src/index.ts:85`](../packages/corp/employee-extension-market/src/index.ts)
+
 <a id="deepseek-aidsh-enterprise-auth-ums"></a>
 
 ## `@deepseek-ai/dsh-enterprise-auth-ums`
@@ -683,6 +707,22 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
 来源：[`packages/corp/enterprise-directory-sqlite/src/index.ts:66`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-enterprise-extension-market-web"></a>
+
+## `@deepseek-ai/dsh-enterprise-extension-market-web`
+
+依赖：`employeeExtensionMarket` · `enterpriseDirectory` · `enterpriseWebSessions` · `webServer`
+
+```ts config-catalog
+/** Enterprise extension market Web configuration. */
+export interface Config {
+  /** Administrator-owned assistant profile whose assignment receives employee installations. */
+  readonly assistantProfileId: string
+}
+```
+
+来源：[`packages/corp/enterprise-extension-market-web/src/index.ts:27`](../packages/corp/enterprise-extension-market-web/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-model-policy"></a>
 
@@ -1508,7 +1548,7 @@ export interface StdioConfig {
   /**
    * Stable local namespace for this server's model-facing tool names
    * (`mcp__<serverName>__<rawName>`). Must match `[A-Za-z0-9_-]{1,32}` and be
-   * unique across live mcp-client instances.
+   * unique across live mcp-client instances in the same registration layer.
    */
   serverName: string
   /** Executable used to start the server. */
@@ -1534,7 +1574,7 @@ export interface StreamableHttpConfig {
   /**
    * Stable local namespace for this server's model-facing tool names
    * (`mcp__<serverName>__<rawName>`). Must match `[A-Za-z0-9_-]{1,32}` and be
-   * unique across live mcp-client instances.
+   * unique across live mcp-client instances in the same registration layer.
    */
   serverName: string
   /** MCP endpoint URL. */

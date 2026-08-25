@@ -138,6 +138,48 @@ describe('composing an agent from a preset', () => {
     expect(toolNames(ctx, second)).toEqual(['alpha'])
   })
 
+  it('places an immutable extension layer between an agent and its preset', async () => {
+    const presetKey = await ctx.agentPresets.standingKeyFor('standard')
+    const extension = createScope(ctx, { revision: 'r1' }, { parent: presetKey })
+    const tools = extension.ctx.get('tools')
+    if (tools === undefined) throw new Error('tools service missing')
+    tools.register({
+      name: 'market_tool',
+      description: 'fixture extension tool',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+      },
+      execute: () => Promise.resolve('market'),
+    })
+    const extensionKey = scopeOf(extension.ctx)
+    if (extensionKey === undefined) throw new Error('extension scope missing')
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('sess-extension'),
+      setup: async agentCtx => void await ctx.agentPresets.mount(agentCtx, 'standard', { parent: extensionKey }),
+    })
+
+    expect(ctx.agentPresets.composedPreset(handle.agent.ctx)).toBe('standard')
+    expect(toolNames(ctx, handle.agent)).toEqual(['alpha', 'market_tool'])
+    const child = await ctx.agents.create({
+      sessionId: SessionId('sess-extension-child'),
+      setup: childCtx => void ctx.agentPresets.composeFrom(childCtx, handle.agent.ctx),
+    })
+    expect(toolNames(ctx, child.agent)).toEqual(['alpha', 'market_tool'])
+  })
+
+  it('rejects an intermediate layer outside the selected preset ancestry', async () => {
+    const unrelated = createScope(ctx, { revision: 'unrelated' })
+    const unrelatedKey = scopeOf(unrelated.ctx)
+    if (unrelatedKey === undefined) throw new Error('unrelated scope missing')
+    await expect(ctx.agents.create({
+      sessionId: SessionId('sess-unrelated-extension'),
+      setup: async agentCtx => void await ctx.agentPresets.mount(agentCtx, 'standard', { parent: unrelatedKey }),
+    })).rejects.toThrow('intermediate composition for "standard" is not parented to that preset')
+    await unrelated.dispose()
+  })
+
   it('unwinds one session\'s composition without touching another\'s', async () => {
     const handle = await ctx.agents.create({
       sessionId: SessionId('sess-gone'),
@@ -465,6 +507,8 @@ describe('replacing a composition', () => {
       selected.push([sessionId, agentPreset])
     })
 
+    agent.session.append('turn/start', { turn: 1 })
+    expect(selected).toEqual([])
     agent.session.append('agent-preset/selected', { agentPreset: 'minimal' })
 
     expect(selected).toEqual([[SessionId('sess-selected'), 'minimal']])

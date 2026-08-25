@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 /** Current corporate-directory physical schema version. */
-export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 4
+export const ENTERPRISE_DIRECTORY_SCHEMA_VERSION = 5
 /** Application id reserved for corporate-directory SQLite databases. */
 export const ENTERPRISE_DIRECTORY_APPLICATION_ID = 0x44534845
 
@@ -125,11 +125,31 @@ function initialize(db: DatabaseSync): void {
       employee_id           TEXT NOT NULL REFERENCES employees(id),
       profile_id            TEXT NOT NULL REFERENCES assistant_profiles(id),
       workspace             TEXT NOT NULL,
-      extension_revision_id TEXT,
+      extension_revision_id TEXT REFERENCES employee_extension_revisions(id),
       status                TEXT NOT NULL CHECK (status IN ('active', 'disabled')),
       created_at            INTEGER NOT NULL,
       updated_at            INTEGER NOT NULL,
       UNIQUE (employee_id, profile_id)
+    ) STRICT;
+    CREATE TABLE employee_extension_revisions (
+      id                    TEXT PRIMARY KEY,
+      employee_assistant_id TEXT NOT NULL REFERENCES employee_assistants(id),
+      employee_id           TEXT NOT NULL REFERENCES employees(id),
+      parent_revision_id    TEXT REFERENCES employee_extension_revisions(id),
+      created_at            INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE employee_extension_installations (
+      revision_id TEXT NOT NULL REFERENCES employee_extension_revisions(id),
+      install_id  TEXT NOT NULL,
+      kind        TEXT NOT NULL CHECK (kind IN ('mcp', 'skill')),
+      catalog_id  TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      version     TEXT NOT NULL,
+      config_json TEXT NOT NULL CHECK (json_valid(config_json) AND json_type(config_json) = 'object'),
+      ordinal     INTEGER NOT NULL CHECK (ordinal >= 0),
+      PRIMARY KEY (revision_id, install_id),
+      UNIQUE (revision_id, kind, catalog_id),
+      UNIQUE (revision_id, ordinal)
     ) STRICT;
     CREATE TABLE channel_account_owners (
       channel_id         TEXT NOT NULL,

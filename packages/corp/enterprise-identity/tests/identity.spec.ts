@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   employeeId,
   employeeExtensionRevisionId,
+  employeeExtensionInstallId,
+  enterpriseExtensionCatalogId,
   enterpriseDepartmentId,
   enterpriseChannelAccountId,
   enterpriseChannelConversationId,
@@ -17,12 +19,16 @@ describe('enterprise identity values', () => {
     const id = 'ed83b194-3855-4ff2-b14a-0b305963ca9b'
     expect(employeeId(id)).toBe(id)
     expect(employeeExtensionRevisionId(id)).toBe(id)
+    expect(employeeExtensionInstallId(id)).toBe(id)
+    expect(enterpriseExtensionCatalogId('catalog-entry')).toBe('catalog-entry')
     expect(enterpriseIdentitySubject('corp-oidc', '00u-employee-42')).toEqual({
       providerId: 'corp-oidc',
       subjectId: '00u-employee-42',
     })
     expect(() => employeeId('wecom-user-name')).toThrow(/must be a UUID/)
     expect(() => employeeExtensionRevisionId('not-a-revision')).toThrow(/must be a UUID/)
+    expect(() => employeeExtensionInstallId('not-an-install')).toThrow(/must be a UUID/)
+    expect(() => enterpriseExtensionCatalogId(' catalog-entry')).toThrow(/must be trimmed/)
   })
 
   it('rejects ambiguous or unbounded binding values', () => {

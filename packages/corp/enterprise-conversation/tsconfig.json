@@ -13,6 +13,7 @@
     { "path": "../enterprise-identity" },
     { "path": "../enterprise-model-policy" },
     { "path": "../enterprise-directory" },
+    { "path": "../employee-extension-market" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]
 }

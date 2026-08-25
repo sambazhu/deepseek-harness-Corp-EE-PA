@@ -54,7 +54,7 @@ interface StreamableHttpConfig {
 type Config = StdioConfig | StreamableHttpConfig
 ```
 
-`serverName` is the stable local identity that namespaces this server's tools in the model-facing name (below). It is deliberately user configuration, NOT the remote `serverInfo.name`: the remote name is untrusted input, is not unique across deployments (prod and staging instances of one server report the same name), and may change on server upgrade — none of which may silently rename model-facing tools. A duplicate `serverName` across live instances is a configuration error: the later instance fails at load with an actionable message, never silent shadowing or skipping. A short `serverName` (`gh`) is also the knob for shortening public names.
+`serverName` is the stable local identity that namespaces this server's tools in the model-facing name (below). It is deliberately user configuration, NOT the remote `serverInfo.name`: the remote name is untrusted input, is not unique across deployments (prod and staging instances of one server report the same name), and may change on server upgrade — none of which may silently rename model-facing tools. A duplicate `serverName` in one registration layer is a configuration error: the later instance fails at load with an actionable message, never silent shadowing or skipping. Separate scope layers may reuse the same name because their tool views cannot meet. A short `serverName` (`gh`) is also the knob for shortening public names.
 
 Example `cordis.yml` usage:
 
@@ -90,7 +90,7 @@ Boot-time from `cordis.yml`. HMR (`@cordisjs/plugin-hmr`) provides hot-swap: edi
 Every MCP tool has two names:
 
 - `rawName` — the exact MCP `Tool.name`, used only on the wire (`tools/call`).
-- `publicName` — the globally unique model-facing name registered in the `ToolRuntime`:
+- `publicName` — the model-facing name unique within one visible registration chain in the `ToolRuntime`:
 
       mcp__<serverName>__<rawName>
 
@@ -122,7 +122,7 @@ MCP guarantees tool-name uniqueness only [within one server](https://modelcontex
 
 - Two servers publishing `search` coexist as `mcp__github__search` and `mcp__web__search`.
 - A native harness tool named `search` is unaffected.
-- Duplicate `serverName` config fails the later instance at load (see Configuration).
+- Duplicate `serverName` config in one registration layer fails the later instance at load (see Configuration).
 - A server listing the same tool name twice is an invalid tool list: the sync throws and the previous generation stays registered.
 - A registry conflict during the swap can only mean a foreign tool squats on this server's `mcp__<serverName>__` namespace: the partial generation is rolled back (zero tools from this server) and the error is logged loudly.
 
@@ -131,7 +131,7 @@ Tools are never silently skipped; which tools are available never depends on plu
 ### Naming invariants
 
 1. Every MCP tool has the stable identity `(serverName, rawName)`; every active identity has exactly one public name.
-2. Public names are deterministic, globally unique, and satisfy the DeepSeek 64-char `[A-Za-z0-9_-]` contract.
+2. Public names are deterministic, unique within one visible registration chain, and satisfy the DeepSeek 64-char `[A-Za-z0-9_-]` contract. Separate employee or revision scopes may carry the same public name without sharing tools.
 3. MCP `tools/call` always receives the original raw name.
 4. Connecting, disconnecting, or re-syncing an unrelated server never renames an existing tool.
 5. Registration order never determines which tool is available.
@@ -205,7 +205,7 @@ Rejected. That couples leaf tools to composite-tool internals and misses future 
 
 Coverage is named per tier; each behavior lives at the cheapest tier that can express it.
 
-- **Unit** (`tests/mcp-client.spec.ts`, `tests/apply.spec.ts`, mocked MCP SDK): the `publicToolName` algorithm (clean, normalize, truncate-and-hash, determinism, distinct-identity separation), raw-vs-public wire discipline, cross-server and native-tool coexistence, duplicate-`serverName` load failure and reservation release, invalid-tool-list rejection, generation swap/rollback, failed-re-sync retention, lossless canonical results, mixed rich ordering, atomic malformed batches, exact capability/store refusal, explicit non-image diagnostics, post-execute policy precedence, cancellation, and config schema validation. 100% per-file coverage gates the package.
+- **Unit** (`tests/mcp-client.spec.ts`, `tests/apply.spec.ts`, mocked MCP SDK): the `publicToolName` algorithm (clean, normalize, truncate-and-hash, determinism, distinct-identity separation), raw-vs-public wire discipline, cross-server and native-tool coexistence, duplicate-`serverName` load failure and reservation release within one layer, reuse across separate scope layers, invalid-tool-list rejection, generation swap/rollback, failed-re-sync retention, lossless canonical results, mixed rich ordering, atomic malformed batches, exact capability/store refusal, explicit non-image diagnostics, post-execute policy precedence, cancellation, and config schema validation. 100% per-file coverage gates the package.
 - **E2E** (`tests/mcp-client.e2e.ts`, keyless): the real MCP protocol against the in-repo fixture server, `@modelcontextprotocol/server-everything`, and `@modelcontextprotocol/server-filesystem` over stdio, and against an in-process `StreamableHTTPServerTransport` server over Streamable HTTP — discovery under the namespace, dotted-name normalization end to end, execution round-trips, durable image save/read with base64 retained only in the canonical value, explicit refusal without an image route, duplicate-`serverName` rejection, and disposal.
 - **Snapshot**: the assembled ACP example owns the transport-visible inline-image transcript and the Code Mode image-forwarding transcript; package E2E owns the real MCP wire because the runnable snapshot must stay keyless and deterministic rather than spawning third-party server packages. MCP tool cards still use the generic-card fallback and require no package-specific UI snapshot.
 

@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { Include } from '@deepseek-ai/cordis-plugin-include'
 import type { EntryTree } from '@deepseek-ai/cordis-plugin-loader'
-import { scopeOf, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
+import { scopeChainOf, scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { PresetMountError, type AgentPreset } from './preset.ts'
 
 /** What one mounted subtree publishes about itself for the audit to read. */
@@ -211,21 +211,19 @@ export type JoinedPresetMount = PresetMount & {
 /**
  * The standing composition one agent is joined to.
  *
- * The agent's own key is parented to its preset's standing key, so the mount
- * is found by matching that parent rather than by walking up from the agent —
- * the mount is not under the agent's fiber. An agent that joined no preset —
- * a deployment composing no roster, or a child agent before its join — has no
- * parent link and resolves to undefined.
+ * The preset key may be the agent's direct parent or an ancestor above an
+ * immutable employee-extension layer. The mount is not under the agent's
+ * fiber. An agent that joined no preset — a deployment composing no roster,
+ * or a child agent before its join — resolves to undefined.
  * @param agentCtx - the agent's scope context.
  * @returns the mount the agent joined, or undefined when it joined none.
  */
 export function standingMountFor(agentCtx: Context): JoinedPresetMount | undefined {
   const agentKey = scopeOf(agentCtx)
   if (agentKey === undefined) return undefined
-  const standingKey = scopeParentOf(agentKey)
-  if (standingKey === undefined) return undefined
+  const ancestors = new Set(scopeChainOf(agentKey).slice(1))
   return livePresetMounts().find(
-    (candidate): candidate is JoinedPresetMount => candidate.key === standingKey,
+    (candidate): candidate is JoinedPresetMount => candidate.key !== undefined && ancestors.has(candidate.key),
   )
 }
 

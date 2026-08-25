@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context, Service } from '@deepseek-ai/cordis'
 import AgentRegistry, { emitAgentEvent, Inbox, type Agent, type AgentFactory, type AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -10,6 +13,8 @@ import {
   enterpriseChannelAccountId,
   enterpriseChannelConversationId,
   enterpriseChannelId,
+  employeeExtensionInstallId,
+  enterpriseExtensionCatalogId,
   enterpriseIdentitySubject,
   employeeAssistantId,
   modelPolicyId,
@@ -46,6 +51,20 @@ class TestPresets extends Service {
     if (this.broken.has(selected)) return Promise.reject(new Error(`preset "${selected}" is broken`))
     this.mounted.push(selected)
     return Promise.resolve({ id: selected })
+  }
+}
+
+class TestExtensionMarket extends Service {
+  static inject = ['agentPresets']
+  readonly mounted: string[] = []
+
+  constructor(ctx: Context) {
+    super(ctx, 'employeeExtensionMarket')
+  }
+
+  async mountRevision(agentCtx: Context, revisionId: string, agentPreset: string): Promise<void> {
+    this.mounted.push(revisionId)
+    await (this.ctx.agentPresets as unknown as TestPresets).mount(agentCtx, agentPreset)
   }
 }
 
@@ -148,6 +167,7 @@ function factory(runtime: TestRuntime): AgentFactory {
 }
 
 const fibers: Array<{ dispose(): Promise<void> }> = []
+const roots: string[] = []
 
 async function install(ctx: Context, plugin: Parameters<Context['plugin']>[0], config?: unknown): Promise<void> {
   const fiber = ctx.plugin(plugin, config)
@@ -155,12 +175,15 @@ async function install(ctx: Context, plugin: Parameters<Context['plugin']>[0], c
   await fiber
 }
 
-async function setup() {
+async function setup(options: { readonly extensionMarket?: boolean } = {}) {
   const ctx = new Context()
+  const root = mkdtempSync(join(tmpdir(), 'dsh-enterprise-conversation-'))
+  roots.push(root)
   await install(ctx, TestPersistence)
   await install(ctx, AgentRegistry)
   await install(ctx, TestPresets)
-  await install(ctx, SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: '/data/dsh/tenants' })
+  if (options.extensionMarket !== false) await install(ctx, TestExtensionMarket)
+  await install(ctx, SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: join(root, 'tenants') })
   await install(ctx, EnterpriseModelPolicies, {
     policies: [{ id: 'default', provider: 'corp-gateway', model: 'corp-assistant', reasoningEffort: 'high' }],
   })
@@ -209,6 +232,7 @@ async function secondPrincipal(ctx: Context): Promise<EnterprisePrincipal> {
 
 afterEach(async () => {
   for (const fiber of fibers.splice(0).reverse()) await fiber.dispose()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
 describe('enterprise conversation service', () => {
@@ -232,6 +256,76 @@ describe('enterprise conversation service', () => {
     ])
     await expect(ctx.enterpriseConversations.cancel(principal, conversation.sessionId)).resolves.toBe(true)
     expect(runtime.cancels).toEqual([conversation.sessionId])
+  })
+
+  it('pins each Session to the assistant extension revision selected at creation', async () => {
+    const { ctx, runtime, principal, assistant } = await setup()
+    const firstRevision = await ctx.enterpriseDirectory.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{
+        id: employeeExtensionInstallId('11111111-1111-4111-8111-111111111111'),
+        kind: 'skill',
+        catalogId: enterpriseExtensionCatalogId('writing'),
+        name: 'Writing',
+        version: '1',
+        description: 'Writing instructions',
+        skillName: 'market-writing',
+        body: 'First revision.',
+      }],
+    })
+    const first = await ctx.enterpriseConversations.create(principal, {
+      employeeAssistantId: assistant.id,
+      channelId: enterpriseChannelId('web'),
+    })
+    expect(first.ownership.extensionRevisionId).toBe(firstRevision.id)
+
+    const secondRevision = await ctx.enterpriseDirectory.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      expectedCurrentRevisionId: firstRevision.id,
+      installations: [{
+        id: employeeExtensionInstallId('11111111-1111-4111-8111-111111111111'),
+        kind: 'skill',
+        catalogId: enterpriseExtensionCatalogId('writing'),
+        name: 'Writing',
+        version: '2',
+        description: 'Writing instructions',
+        skillName: 'market-writing',
+        body: 'Second revision.',
+      }],
+    })
+    const second = await ctx.enterpriseConversations.create(principal, {
+      employeeAssistantId: assistant.id,
+      channelId: enterpriseChannelId('web'),
+    })
+    expect(second.ownership.extensionRevisionId).toBe(secondRevision.id)
+
+    await runtime.handles.get(first.sessionId)?.dispose()
+    await ctx.enterpriseConversations.resume(principal, first.sessionId)
+    const market = ctx.get('employeeExtensionMarket') as unknown as TestExtensionMarket
+    expect(market.mounted).toEqual([firstRevision.id, secondRevision.id, firstRevision.id])
+  })
+
+  it('refuses to create a revision-pinned Session without the extension runtime', async () => {
+    const { ctx, principal, assistant } = await setup({ extensionMarket: false })
+    await ctx.enterpriseDirectory.createEmployeeExtensionRevision({
+      employeeAssistantId: assistant.id,
+      installations: [{
+        id: employeeExtensionInstallId('66666666-6666-4666-8666-666666666666'),
+        kind: 'skill',
+        catalogId: enterpriseExtensionCatalogId('missing-runtime'),
+        name: 'Missing Runtime',
+        version: '1',
+        description: 'Requires the market runtime',
+        skillName: 'market-missing-runtime',
+        body: 'Unavailable.',
+      }],
+    })
+    const creation = ctx.enterpriseConversations.create(principal, {
+      employeeAssistantId: assistant.id,
+      channelId: enterpriseChannelId('web'),
+    })
+    await expect(creation).rejects.toMatchObject({ code: 'invalid-state' })
+    await expect(creation).rejects.toThrow('requires the employee extension market runtime')
   })
 
   it('honors a browser-preallocated Session id and makes a completed retry idempotent', async () => {

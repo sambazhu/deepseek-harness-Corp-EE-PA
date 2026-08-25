@@ -22,7 +22,7 @@
 
 Web 新会话通过 `ctx.enterpriseConversations` 创建并记录 `channelId=web`，因此复用企业 profile、模型策略、workspace 和恢复检查。会话列表同时投影该员工的 Web 与企微 Session。企微 Session 在 Web 中可以读取历史，但输入、取消、重命名、分叉、归档和交互应答会被服务端拒绝；客户端的只读标记只负责呈现，不能替代服务端授权。
 
-`dsh-enterprise-web-shell` 在原 Web frame 顶部显示目录中的员工姓名以及可用的一级、二级部门，并链接企微机器人绑定页和退出操作。浏览器获得展示姓名和部门路径，但不会获得员工邮箱、UMS token 或 provider 凭据。完整的根到叶部门路径保留在目录中，供后续管理视图使用。
+`dsh-enterprise-web-shell` 在原 Web frame 顶部显示目录中的员工姓名以及可用的一级、二级部门，并链接 MCP/Skills 市场、企微机器人绑定页和退出操作。浏览器获得展示姓名和部门路径，但不会获得员工邮箱、UMS token 或 provider 凭据。完整的根到叶部门路径保留在目录中，供后续管理视图使用。
 
 ## 目录记录
 
@@ -32,6 +32,7 @@ Web 新会话通过 `ctx.enterpriseConversations` 创建并记录 `channelId=web
 | `EmployeeProfileRecord` | 由已认证 provider 提供的最近一次成功员工资料与根到叶部门快照，不参与授权。 |
 | `AssistantProfileRecord` | 管理员维护的 preset 与模型策略选择。 |
 | `EmployeeAssistantRecord` | 员工分配记录，包含规范工作区和可选扩展修订。 |
+| `EmployeeExtensionRevisionRecord` | 助理分配所选择的完整不可变 MCP 与 Skill 安装快照。 |
 | `EmployeeChannelAccountRecord` | 每名员工在每个渠道的唯一外部账号，包含凭据引用和 provider 验证状态。 |
 | `SessionOwnershipRecord` | 单个 Session 的权威员工、渠道、工作区、preset、模型策略和扩展快照。 |
 | `ChannelConversationBindingRecord` | 从一个渠道账号/会话到员工归属 Session 的原子映射。 |
@@ -41,7 +42,15 @@ SQLite provider 会在发布助理分配前创建 `<tenantRoot>/<employeeId>/wor
 
 ## 所有权发布与恢复
 
-会话创建在未发布 Agent setup 前预留一条 `provisioning` 所有权记录。setup 挂载记录的 preset，其同步发布提交把该精确预留改为 `active`。setup 或发布失败会删除该预留。启动时删除没有持久 Session 的待提交预留；如果待提交预留已经存在 Session，则启动失败并要求运维协调，不猜测所有权状态。
+会话创建在未发布 Agent setup 前预留一条 `provisioning` 所有权记录。setup 挂载记录的扩展 revision 与 preset，其同步发布提交把该精确预留改为 `active`。setup 或发布失败会删除该预留。启动时删除没有持久 Session 的待提交预留；如果待提交预留已经存在 Session，则启动失败并要求运维协调，不猜测所有权状态。
+
+## 员工扩展市场
+
+`ctx.employeeExtensionMarket` 只读取部署配置的本地 MCP 与 Skill 清单。安装请求携带认证员工的助理、类别和市场条目 ID；服务器重新读取条目，并通过与助理分配当前 revision 的 compare-and-swap 发布完整不可变 revision。`/corp/extensions` 页面只呈现展示元数据和兼容性，绝不返回 MCP 端点、请求头、凭据值、Skill 正文、命令或路径。
+
+新 Session 所有权会快照助理选择的 revision。Agent setup 把该 revision scope 放在 Agent 与常驻 preset 之间；纯正文 Skill 与被接受的 Streamable HTTP MCP 工具只能经该链可见。变更前创建的 Web 与企微 Session 在冷恢复后继续使用记录的 revision。同一 revision 的存活 Agent 共享注册，最后一个 Agent 释放时关闭该层及其 MCP 连接。
+
+第一版运行时接受 active、无认证的 `http` MCP 记录，以及 active、不超过 1 MiB 且不含附件或脚本的纯正文 Skill。其他记录仍显示兼容性原因，但不能安装。详细的持久语义与来源限制决策见[员工扩展市场使用 Session 固定的不可变 revision](../../.agents/notes/implemented/feature/2026-08-25-employee-extension-market.md)。
 
 ## 授权会话
 
@@ -68,6 +77,68 @@ accepted、processing、completed 和 failed 回执会在重连或进程重启�
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxemployeeextensionmarket--employeeextensionmarket"></a>
+
+### `ctx.employeeExtensionMarket` — `EmployeeExtensionMarket`
+
+Approved catalog reader and employee-owned immutable revision publisher.
+
+```ts cordis-catalog
+/**
+ * List employee-visible records from one approved catalog collection.
+ * @param kind - MCP or Skill collection.
+ * @returns catalog metadata with explicit runtime compatibility.
+ */
+async listCatalog(kind: EnterpriseExtensionKind): Promise<EnterpriseExtensionCatalogRecord[]>
+
+/**
+ * Install or upgrade one approved record for future Sessions. The browser
+ * supplies no URL, command, transport, body, or runtime argument.
+ * @param principal - authenticated active employee.
+ * @param input - owned assignment and catalog identity.
+ * @returns newly published immutable revision.
+ */
+async install(principal: EnterprisePrincipal, input: InstallEmployeeExtensionInput): Promise<EmployeeExtensionRevisionRecord>
+
+/**
+ * Remove one owned installation from future Sessions while retaining every
+ * earlier immutable revision for existing Session recovery.
+ * @param principal - authenticated active employee.
+ * @param input - owned assignment and installation identity.
+ * @returns newly published immutable revision.
+ */
+async remove(principal: EnterprisePrincipal, input: RemoveEmployeeExtensionInput): Promise<EmployeeExtensionRevisionRecord>
+
+/**
+ * Read the authenticated employee's current installed snapshot.
+ * @param principal - authenticated active employee.
+ * @param assistantId - employee-owned assistant assignment.
+ * @returns current installation list, or an empty list before the first revision.
+ */
+async listInstalled(principal: EnterprisePrincipal, assistantId: EmployeeAssistantId): Promise<readonly EmployeeExtensionInstallation[]>
+
+/**
+ * Compose the ownership-recorded revision between one unpublished Agent and
+ * its preset. The standing revision scope is shared by every live Session on
+ * that exact immutable snapshot.
+ * @param agentCtx - unpublished Agent scope from the factory setup callback.
+ * @param revisionId - immutable revision recorded in Session ownership.
+ * @param agentPreset - ownership-recorded preset id.
+ * @returns after every Skill registration and MCP initial connection is ready.
+ */
+async mountRevision(agentCtx: Context, revisionId: EmployeeExtensionRevisionId, agentPreset: string): Promise<void>
+```
+
+Source: [`packages/corp/employee-extension-market/src/index.ts:349`](../../packages/corp/employee-extension-market/src/index.ts)
+
+<a id="ctxemployeeextensionmarketweb--enterpriseextensionmarketweb"></a>
+
+### `ctx.employeeExtensionMarketWeb` — `EnterpriseExtensionMarketWeb`
+
+Server-rendered employee self-service Consumer for the approved extension market.
+
+Source: [`packages/corp/enterprise-extension-market-web/src/index.ts:73`](../../packages/corp/enterprise-extension-market-web/src/index.ts)
 
 <a id="ctxenterpriseauth--enterpriseauthenticationprovider-abstract-seam"></a>
 
@@ -156,7 +227,7 @@ list(principal: EnterprisePrincipal): Promise<SessionOwnershipRecord[]>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-conversation/src/index.ts:146`](../../packages/corp/enterprise-conversation/src/index.ts)
+Source: [`packages/corp/enterprise-conversation/src/index.ts:147`](../../packages/corp/enterprise-conversation/src/index.ts)
 
 <a id="ctxenterprisedirectory--enterprisedirectory-abstract-seam"></a>
 
@@ -252,6 +323,22 @@ abstract getEmployeeAssistant(id: EmployeeAssistantId): Promise<EmployeeAssistan
  * @returns the assignment, or `undefined` when the employee has not been assigned that profile.
  */
 abstract findEmployeeAssistant(employee: EmployeeId, profile: AssistantProfileId): Promise<EmployeeAssistantRecord | undefined>
+
+/**
+ * Atomically publish one complete immutable extension revision and move the
+ * employee assistant's pointer when its current revision still matches the
+ * caller's expected value.
+ * @param input - assignment, compare-and-swap expectation, and complete snapshot.
+ * @returns the newly published immutable revision.
+ */
+abstract createEmployeeExtensionRevision(input: CreateEmployeeExtensionRevisionInput): Promise<EmployeeExtensionRevisionRecord>
+
+/**
+ * Read one immutable extension revision by id.
+ * @param id - revision identity recorded by an assignment or Session ownership.
+ * @returns the revision, or `undefined` when absent.
+ */
+abstract getEmployeeExtensionRevision(id: EmployeeExtensionRevisionId): Promise<EmployeeExtensionRevisionRecord | undefined>
 
 /**
  * Register one pending channel account for an authenticated employee. Each
@@ -394,7 +481,7 @@ abstract reconcileSessionOwnership(persisted: readonly SessionId[]): Promise<voi
 
 Types: [SessionId](core.md)
 
-Source: [`packages/corp/enterprise-directory/src/index.ts:438`](../../packages/corp/enterprise-directory/src/index.ts)
+Source: [`packages/corp/enterprise-directory/src/index.ts:510`](../../packages/corp/enterprise-directory/src/index.ts)
 
 <a id="ctxenterprisemodelpolicies--enterprisemodelpolicies"></a>
 
