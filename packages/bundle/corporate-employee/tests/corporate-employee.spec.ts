@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as yaml from 'js-yaml'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import ConsoleExporter from '@deepseek-ai/cordis-plugin-logger-console'
 import {
   composeEntries,
@@ -14,6 +15,7 @@ import {
   loadProfile,
   resolveProfileDir,
 } from '@deepseek-ai/dsh-app-boot'
+import EnterpriseWebSessionService from '@deepseek-ai/dsh-enterprise-web-auth'
 
 const roots: string[] = []
 
@@ -23,6 +25,21 @@ afterEach(() => {
 
 function packageRoot(): string {
   return fileURLToPath(new URL('..', import.meta.url))
+}
+
+class FixtureEnterpriseAuth extends Service {
+  constructor(ctx: Context) { super(ctx, 'enterpriseAuth') }
+}
+
+class FixtureEnterpriseDirectory extends Service {
+  constructor(ctx: Context) { super(ctx, 'enterpriseDirectory') }
+}
+
+class FixtureWebServer extends Service {
+  constructor(ctx: Context) { super(ctx, 'webServer') }
+  register(_route: unknown): () => void { return () => {} }
+  registerGuard(_guard: unknown): () => void { return () => {} }
+  registerUpgradeGuard(_guard: unknown): () => void { return () => {} }
 }
 
 describe('corporate employee bundle', () => {
@@ -56,6 +73,10 @@ describe('corporate employee bundle', () => {
       name: '@deepseek-ai/cordis-plugin-logger-console',
       config: { levels: { default: 2 } },
     })
+    expect(rows.find(row => row.id === 'enterprise-web-auth')).toMatchObject({
+      name: '@deepseek-ai/dsh-enterprise-web-auth',
+      config: {},
+    })
   })
 
   it('resolves the corporate browser plugin from a real profile configuration anchor', () => {
@@ -72,6 +93,43 @@ describe('corporate employee bundle', () => {
       dsh?: { client?: { platform?: string } }
     }
     expect(manifest.dsh?.client?.platform).toBe('web')
+  })
+
+  it('activates the composed enterprise Web authentication row through the real Loader', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-corporate-loader-'))
+    roots.push(home)
+    const installAnchor = fileURLToPath(new URL('../../../../apps/cli/package.json', import.meta.url))
+    healProfilesModuleFallback(installAnchor, home)
+    const profile = loadProfile('test', 'corporate', installAnchor, home)
+    const row = composeEntries(profile.layers.map(layer => layer.patches))
+      .find(candidate => candidate.id === 'enterprise-web-auth')
+    if (row === undefined) throw new Error('corporate profile must mount enterprise Web authentication')
+    const config = row.config as unknown
+    if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+      throw new TypeError('enterprise Web authentication config must be a mapping')
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(FixtureEnterpriseAuth)
+    await ctx.plugin(FixtureEnterpriseDirectory)
+    await ctx.plugin(FixtureWebServer)
+    await ctx.plugin(Loader)
+    ctx.loader.internal = {
+      version: 'v2',
+      async import(specifier: string) {
+        if (specifier !== '@deepseek-ai/dsh-enterprise-web-auth') {
+          throw new Error(`unexpected Loader import: ${specifier}`)
+        }
+        return EnterpriseWebSessionService
+      },
+    } as unknown as NonNullable<typeof ctx.loader.internal>
+    try {
+      await ctx.loader.create({ name: row.name, config })
+      await ctx.loader.await()
+      expect(ctx.enterpriseWebSessions).toBeInstanceOf(EnterpriseWebSessionService)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('exports corporate runtime warnings to the process console', async () => {

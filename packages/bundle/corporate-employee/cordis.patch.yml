@@ -33,6 +33,7 @@
 
     - id: enterprise-web-auth
       name: '@deepseek-ai/dsh-enterprise-web-auth'
+      config: {}
 
     - id: enterprise-conversations
       name: '@deepseek-ai/dsh-enterprise-conversation'
