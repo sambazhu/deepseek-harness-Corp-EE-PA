@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-企业认证 Service Definition（`ctx.enterpriseAuth`）。可信渠道提交仅用于本次操作的凭据，获得已认证外部主体、展示元数据以及退出能力。Provider token 保留在 grant 实现内部，不进入浏览器载荷、Harness Session 事件或模型输入。
+企业认证 Service Definition（`ctx.enterpriseAuth`）。可信渠道提交仅用于本次操作的凭据，获得已认证外部主体、可选的非权威员工资料以及退出能力。Provider token 保留在 grant 实现内部，不进入浏览器载荷、Harness Session 事件或模型输入。
 
 `authenticatePassword()` 通过 `EnterpriseAuthenticationError` 区分提供方拒绝、提供方不可用、无效响应和部署凭据缺失。提供方拒绝可以携带原始提供方错误码和消息，使渠道在管理员提供稳定映射前保留 UMS 诊断。
 

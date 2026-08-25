@@ -28,6 +28,8 @@ export type EnterpriseInboundMessageId = Branded<'EnterpriseInboundMessageId'>
 export type ModelPolicyId = Branded<'ModelPolicyId'>
 /** Immutable employee-extension revision identity. */
 export type EmployeeExtensionRevisionId = Branded<'EmployeeExtensionRevisionId'>
+/** Provider-local department identity retained only as display metadata. */
+export type EnterpriseDepartmentId = Branded<'EnterpriseDepartmentId'>
 
 /** Corporate authorization role carried by an authenticated principal. */
 export type EnterpriseRole = 'employee' | 'administrator'
@@ -48,6 +50,30 @@ export interface EnterprisePrincipal {
   readonly subject: EnterpriseIdentitySubject
   /** Directory-owned authorization roles. */
   readonly roles: readonly EnterpriseRole[]
+}
+
+/** One department in the authenticated employee's root-to-leaf organization path. */
+export interface EnterpriseDepartment {
+  /** Provider-local department identity. */
+  readonly id: EnterpriseDepartmentId
+  /** Non-authoritative department label. */
+  readonly name: string
+  /** Positive provider-defined hierarchy level. */
+  readonly level: number
+}
+
+/** Non-authoritative employee metadata supplied by an identity provider. */
+export interface EnterpriseEmployeeProfile {
+  /** Employee label for browser presentation. */
+  readonly displayName?: string
+  /** Employee email address for administrative presentation. */
+  readonly email?: string
+  /** Leaf department identity, when the provider assigned one. */
+  readonly departmentId?: EnterpriseDepartmentId
+  /** Leaf department label, when the provider assigned one. */
+  readonly departmentName?: string
+  /** Root-to-leaf department path used only for presentation. */
+  readonly departmentPath: readonly EnterpriseDepartment[]
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
@@ -169,6 +195,15 @@ export function enterpriseChannelConversationId(value: string): EnterpriseChanne
  */
 export function enterpriseInboundMessageId(value: string): EnterpriseInboundMessageId {
   return channelExternalId<'EnterpriseInboundMessageId'>('enterprise inbound message id', value)
+}
+
+/**
+ * Validate and brand one provider-local department identity.
+ * @param value - provider-issued department identity.
+ * @returns the branded department identity.
+ */
+export function enterpriseDepartmentId(value: string): EnterpriseDepartmentId {
+  return channelExternalId<'EnterpriseDepartmentId'>('enterprise department id', value)
 }
 
 /**

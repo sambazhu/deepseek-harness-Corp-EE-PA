@@ -650,7 +650,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'abstract authenticatePassword(credentials: EnterprisePasswordCredentials): Promise<EnterpriseAuthenticationGrant>',
         description: 'Authenticate one provider account with a password.',
         parameters: [{ name: 'credentials', description: 'operation-local username and password.' }],
-        returns: 'a provider grant whose token remains hidden behind {@link EnterpriseAuthenticationGrant.logout}.',
+        returns: 'a provider grant whose provider credentials and access token remain internal.',
       },
     ],
   },
@@ -737,6 +737,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve an authenticated identity or atomically create its employee and binding. Existing disabled employees remain rejected and are never replaced.',
         parameters: [{ name: 'input', description: 'authenticated subject and optional display label.' }],
         returns: 'the active principal after the durable transaction commits.',
+      },
+      {
+        signature: 'abstract getEmployeeProfile(id: EmployeeId): Promise<EmployeeProfileRecord | undefined>',
+        description: 'Read one employee\'s persisted display profile.',
+        parameters: [{ name: 'id', description: 'internal employee identity.' }],
+        returns: 'the profile, or `undefined` when the employee does not exist.',
+      },
+      {
+        signature: 'abstract syncEmployeeProfile(input: SyncEmployeeProfileInput): Promise<EmployeeProfileRecord>',
+        description: 'Replace display metadata from an authenticated subject after verifying its binding. This operation never changes employee status, roles, assignments, or ownership.',
+        parameters: [{ name: 'input', description: 'resolved employee, exact subject, and complete provider snapshot.' }],
+        returns: 'the persisted profile.',
       },
       {
         signature: 'abstract createAssistantProfile(input: CreateAssistantProfileInput): Promise<AssistantProfileRecord>',
@@ -905,9 +917,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined>',
-        description: 'Resolve one browser login and its provider-supplied display label.',
+        description: 'Resolve one browser login and its persisted employee profile.',
         parameters: [{ name: 'cookieHeader', description: 'raw Cookie header from the request.' }],
-        returns: 'the active principal and optional display label, or `undefined` when unauthenticated.',
+        returns: 'the active principal and persisted profile, or `undefined` when unauthenticated.',
       },
     ],
   },
@@ -3561,6 +3573,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type EmployeeId = Branded<\'EmployeeId\'>;',
   },
   {
+    name: 'EmployeeProfileRecord',
+    declaration: 'export interface EmployeeProfileRecord extends EnterpriseEmployeeProfile {\n    readonly employeeId: EmployeeId;\n    readonly sourceProviderId?: EnterpriseIdentitySubject[\'providerId\'];\n    readonly syncedAt?: number;\n}',
+  },
+  {
     name: 'EmployeeRecord',
     declaration: 'export interface EmployeeRecord {\n    readonly id: EmployeeId;\n    readonly status: EnterpriseRecordStatus;\n    readonly displayName?: string;\n    readonly roles: readonly EnterpriseRole[];\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
@@ -3574,7 +3590,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'EnterpriseAuthenticationGrant',
-    declaration: 'export interface EnterpriseAuthenticationGrant {\n    readonly subject: EnterpriseIdentitySubject;\n    readonly account?: string;\n    readonly displayName?: string;\n    readonly expiresAt: number;\n    logout(): Promise<void>;\n}',
+    declaration: 'export interface EnterpriseAuthenticationGrant {\n    readonly subject: EnterpriseIdentitySubject;\n    readonly account?: string;\n    readonly displayName?: string;\n    readonly profile?: EnterpriseEmployeeProfile;\n    readonly expiresAt: number;\n    logout(): Promise<void>;\n}',
   },
   {
     name: 'EnterpriseChannelAccountId',
@@ -3591,6 +3607,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EnterpriseConversation',
     declaration: 'export interface EnterpriseConversation {\n    readonly sessionId: SessionId;\n    readonly ownership: SessionOwnershipRecord;\n}',
+  },
+  {
+    name: 'EnterpriseDepartment',
+    declaration: 'export interface EnterpriseDepartment {\n    readonly id: EnterpriseDepartmentId;\n    readonly name: string;\n    readonly level: number;\n}',
+  },
+  {
+    name: 'EnterpriseDepartmentId',
+    declaration: 'export type EnterpriseDepartmentId = Branded<\'EnterpriseDepartmentId\'>;',
+  },
+  {
+    name: 'EnterpriseEmployeeProfile',
+    declaration: 'export interface EnterpriseEmployeeProfile {\n    readonly displayName?: string;\n    readonly email?: string;\n    readonly departmentId?: EnterpriseDepartmentId;\n    readonly departmentName?: string;\n    readonly departmentPath: readonly EnterpriseDepartment[];\n}',
   },
   {
     name: 'EnterpriseIdentitySubject',
@@ -3626,7 +3654,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'EnterpriseWebSessionDescription',
-    declaration: 'export interface EnterpriseWebSessionDescription {\n    readonly principal: EnterprisePrincipal;\n    readonly displayName?: string;\n}',
+    declaration: 'export interface EnterpriseWebSessionDescription {\n    readonly principal: EnterprisePrincipal;\n    readonly profile: EmployeeProfileRecord;\n}',
   },
   {
     name: 'EpochHeader',
@@ -4919,6 +4947,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceOp',
     declaration: 'export type SurfaceOp = \'append\' | {\n    op: \'replace\';\n    start: number;\n    end: number;\n};',
+  },
+  {
+    name: 'SyncEmployeeProfileInput',
+    declaration: 'export interface SyncEmployeeProfileInput {\n    readonly employeeId: EmployeeId;\n    readonly subject: EnterpriseIdentitySubject;\n    readonly profile: EnterpriseEmployeeProfile;\n}',
   },
   {
     name: 'SystemPrompt',

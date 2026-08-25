@@ -27,6 +27,9 @@
       "path": "../../packages/bundle/base"
     },
     {
+      "path": "../../packages/bundle/corporate-employee"
+    },
+    {
       "path": "../../packages/bundle/headless"
     },
     {

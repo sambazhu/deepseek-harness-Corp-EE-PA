@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -13,6 +16,7 @@ import {
   assistantProfileId,
   employeeAssistantId,
   employeeExtensionRevisionId,
+  enterpriseDepartmentId,
   employeeId,
   identitySubjectId,
   modelPolicyId,
@@ -20,16 +24,29 @@ import {
 import SqliteEnterpriseDirectory, { resolveSpec } from '@deepseek-ai/dsh-enterprise-directory-sqlite'
 
 const fibers: Array<Awaited<ReturnType<Context['plugin']>>> = []
+const roots: string[] = []
+const tenantRoots = new WeakMap<object, string>()
 
 async function directory() {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-enterprise-directory-'))
+  const tenantRoot = join(root, 'tenants')
+  roots.push(root)
   const ctx = new Context()
   const fiber = ctx.plugin(SqliteEnterpriseDirectory, {
     path: ':memory:',
-    tenantRoot: '/data/dsh/tenants',
+    tenantRoot,
   })
   fibers.push(fiber)
   await fiber
-  return ctx.enterpriseDirectory
+  const store = ctx.enterpriseDirectory
+  tenantRoots.set(store, tenantRoot)
+  return store
+}
+
+function tenantRoot(store: Awaited<ReturnType<typeof directory>>): string {
+  const root = tenantRoots.get(store)
+  if (root === undefined) throw new Error('test directory has no tenant root')
+  return root
 }
 
 function database(store: Awaited<ReturnType<typeof directory>>): DatabaseSync {
@@ -51,6 +68,7 @@ afterEach(async () => {
   await Promise.all(fibers.splice(0).map(async (fiber) => {
     await fiber.dispose()
   }))
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
 describe('SQLite enterprise directory', () => {
@@ -85,6 +103,105 @@ describe('SQLite enterprise directory', () => {
     await expect(store.resolveOrProvisionPrincipal({ subject })).rejects.toMatchObject({ code: 'disabled' })
     await expect(store.resolveOrProvisionPrincipal({ subject: enterpriseIdentitySubject('ums', 'no-display-name') }))
       .resolves.toMatchObject({ roles: ['employee'] })
+  })
+
+  it('persists authenticated employee profiles without changing authorization', async () => {
+    const store = await directory()
+    const subject = enterpriseIdentitySubject('ums', 'stable-profile-user')
+    const principal = await store.resolveOrProvisionPrincipal({ subject, displayName: 'Provisioned Name' })
+    await expect(store.getEmployeeProfile(principal.employeeId)).resolves.toEqual({
+      employeeId: principal.employeeId,
+      displayName: 'Provisioned Name',
+      departmentPath: [],
+    })
+    const withoutDisplay = await store.resolveOrProvisionPrincipal({
+      subject: enterpriseIdentitySubject('ums', 'profile-without-display'),
+    })
+    await expect(store.getEmployeeProfile(withoutDisplay.employeeId)).resolves.toEqual({
+      employeeId: withoutDisplay.employeeId,
+      departmentPath: [],
+    })
+    await expect(store.syncEmployeeProfile({
+      employeeId: principal.employeeId,
+      subject,
+      profile: { departmentPath: [] },
+    })).resolves.toMatchObject({ employeeId: principal.employeeId, sourceProviderId: 'ums', departmentPath: [] })
+
+    const synced = await store.syncEmployeeProfile({
+      employeeId: principal.employeeId,
+      subject,
+      profile: {
+        displayName: 'Employee U',
+        email: 'employee-u@example.test',
+        departmentId: enterpriseDepartmentId('dept-leaf'),
+        departmentName: 'Research',
+        departmentPath: [
+          { id: enterpriseDepartmentId('dept-primary'), name: 'Head Office', level: 1 },
+          { id: enterpriseDepartmentId('dept-secondary'), name: 'Technology', level: 2 },
+          { id: enterpriseDepartmentId('dept-leaf'), name: 'Research', level: 3 },
+        ],
+      },
+    })
+    expect(synced).toMatchObject({
+      employeeId: principal.employeeId,
+      displayName: 'Employee U',
+      email: 'employee-u@example.test',
+      departmentId: 'dept-leaf',
+      departmentName: 'Research',
+      sourceProviderId: 'ums',
+    })
+    expect(synced.departmentPath).toHaveLength(3)
+    expect(synced.syncedAt).toEqual(expect.any(Number))
+    await expect(store.resolvePrincipal(subject)).resolves.toEqual(principal)
+    await expect(store.getEmployeeProfile(principal.employeeId)).resolves.toEqual(synced)
+
+    await expect(store.syncEmployeeProfile({
+      employeeId: principal.employeeId,
+      subject: enterpriseIdentitySubject('ums', 'unbound-user'),
+      profile: { departmentPath: [] },
+    })).rejects.toMatchObject({ code: 'ownership-mismatch' })
+    await expect(store.syncEmployeeProfile({
+      employeeId: employeeId('00000000-0000-4000-8000-000000000099'),
+      subject,
+      profile: { departmentPath: [] },
+    })).rejects.toMatchObject({ code: 'not-found' })
+    await expect(store.getEmployeeProfile(employeeId('00000000-0000-4000-8000-000000000099'))).resolves.toBeUndefined()
+
+    await store.setEmployeeStatus(principal.employeeId, 'disabled')
+    await expect(store.syncEmployeeProfile({
+      employeeId: principal.employeeId,
+      subject,
+      profile: { departmentPath: [] },
+    })).rejects.toMatchObject({ code: 'disabled' })
+  })
+
+  it('rejects invalid employee profile metadata before persistence', async () => {
+    const store = await directory()
+    const subject = enterpriseIdentitySubject('ums', 'invalid-profile-user')
+    const principal = await store.resolveOrProvisionPrincipal({ subject })
+    const profile = (value: Parameters<typeof store.syncEmployeeProfile>[0]['profile']) => store.syncEmployeeProfile({
+      employeeId: principal.employeeId,
+      subject,
+      profile: value,
+    })
+
+    await expect(profile({ displayName: ' Employee ', departmentPath: [] })).rejects.toThrow(/profile displayName must be trimmed/)
+    await expect(profile({ email: 'x'.repeat(321), departmentPath: [] })).rejects.toThrow(/profile email.*at most 320/)
+    await expect(profile({ departmentId: enterpriseDepartmentId('dept-only'), departmentPath: [] }))
+      .rejects.toThrow(/departmentId and departmentName must be configured together/)
+    await expect(profile({ departmentName: 'Name only', departmentPath: [] }))
+      .rejects.toThrow(/departmentId and departmentName must be configured together/)
+    await expect(profile({
+      departmentPath: Array.from({ length: 33 }, (_, index) => ({
+        id: enterpriseDepartmentId(`dept-${String(index)}`), name: `Department ${String(index)}`, level: index + 1,
+      })),
+    })).rejects.toThrow(/departmentPath must contain at most 32/)
+    await expect(profile({
+      departmentPath: [{ id: enterpriseDepartmentId('dept'), name: '', level: 1 }],
+    })).rejects.toThrow(/department name must be trimmed/)
+    await expect(profile({
+      departmentPath: [{ id: enterpriseDepartmentId('dept'), name: 'Department', level: 0 }],
+    })).rejects.toThrow(/department level must be a positive integer/)
   })
 
   it('owns one channel account per employee and activates provider identity proof atomically', async () => {
@@ -196,6 +313,19 @@ describe('SQLite enterprise directory', () => {
     await expect(store.resolvePrincipal(subject)).resolves.toMatchObject({ employeeId: first.id })
 
     await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toEqual(active)
+    await store.createEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      credentialRef: credentialRef('DSH_WECOM_BOT_SECRET_A_REBOUND'),
+    })
+    await expect(store.activateEmployeeChannelAccount({
+      employeeId: first.id,
+      channelId,
+      channelAccountId: accountId,
+      subject,
+    })).resolves.toMatchObject({ state: 'active', subject })
+    await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toMatchObject({ state: 'active' })
     await expect(store.removeEmployeeChannelAccount(channelId, first.id)).resolves.toBeUndefined()
     await expect(store.getEmployeeChannelAccount(channelId, first.id)).resolves.toBeUndefined()
     await expect(store.getChannelAccount(channelId, enterpriseChannelAccountId('missing-bot'))).resolves.toBeUndefined()
@@ -216,8 +346,11 @@ describe('SQLite enterprise directory', () => {
       modelPolicyId: modelPolicyId('default-finance'),
     })
     const assistant = await store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })
-    expect(assistant.workspace).toBe(`/data/dsh/tenants/${employee.id}/workspace`)
+    expect(assistant.workspace).toBe(join(tenantRoot(store), employee.id, 'workspace'))
+    if (process.platform !== 'win32') expect(statSync(assistant.workspace).mode & 0o777).toBe(0o700)
+    rmSync(assistant.workspace, { recursive: true })
     expect(await store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })).toEqual(assistant)
+    expect(statSync(assistant.workspace).isDirectory()).toBe(true)
 
     const sessionId = SessionId('session-a')
     const reservation = await store.reserveSessionOwnership({
@@ -239,6 +372,59 @@ describe('SQLite enterprise directory', () => {
 
     reservation.rollback()
     expect(await store.getSessionOwnership(sessionId)).toBeUndefined()
+  })
+
+  it('refuses link-shaped or non-directory workspace paths before publishing an assignment', async () => {
+    const rootStore = await directory()
+    const rootProfile = await rootStore.createAssistantProfile({
+      displayName: 'Root Link Assistant',
+      agentPreset: 'standard',
+      modelPolicyId: modelPolicyId('default'),
+    })
+    const rootEmployee = await rootStore.createEmployee()
+    const rootTarget = mkdtempSync(join(tmpdir(), 'dsh-enterprise-tenant-target-'))
+    roots.push(rootTarget)
+    symlinkSync(rootTarget, tenantRoot(rootStore), process.platform === 'win32' ? 'junction' : 'dir')
+    const rootAssignment = rootStore.assignEmployeeAssistant({ employeeId: rootEmployee.id, profileId: rootProfile.id })
+    await expect(rootAssignment).rejects.toMatchObject({ code: 'invalid-state' })
+    await expect(rootAssignment).rejects.toThrow('tenantRoot')
+    await expect(rootStore.findEmployeeAssistant(rootEmployee.id, rootProfile.id)).resolves.toBeUndefined()
+
+    const store = await directory()
+    const profile = await store.createAssistantProfile({
+      displayName: 'Corporate Assistant',
+      agentPreset: 'standard',
+      modelPolicyId: modelPolicyId('default'),
+    })
+    const linkedEmployee = await store.createEmployee()
+    const linkedTarget = mkdtempSync(join(tmpdir(), 'dsh-enterprise-workspace-target-'))
+    roots.push(linkedTarget)
+    mkdirSync(tenantRoot(store), { recursive: true })
+    symlinkSync(linkedTarget, join(tenantRoot(store), linkedEmployee.id), process.platform === 'win32' ? 'junction' : 'dir')
+    const linkedAssignment = store.assignEmployeeAssistant({ employeeId: linkedEmployee.id, profileId: profile.id })
+    await expect(linkedAssignment).rejects.toMatchObject({ code: 'invalid-state' })
+    await expect(linkedAssignment).rejects.toThrow('must be a real directory')
+    await expect(store.findEmployeeAssistant(linkedEmployee.id, profile.id)).resolves.toBeUndefined()
+
+    const fileEmployee = await store.createEmployee()
+    const employeeRoot = join(tenantRoot(store), fileEmployee.id)
+    mkdirSync(employeeRoot, { recursive: true })
+    writeFileSync(join(employeeRoot, 'workspace'), 'not a directory')
+    const fileAssignment = store.assignEmployeeAssistant({ employeeId: fileEmployee.id, profileId: profile.id })
+    await expect(fileAssignment).rejects.toMatchObject({ code: 'invalid-state' })
+    await expect(fileAssignment).rejects.toThrow('could not be provisioned')
+    await expect(store.findEmployeeAssistant(fileEmployee.id, profile.id)).resolves.toBeUndefined()
+  })
+
+  it('rejects a persisted assignment outside the configured tenant root', async () => {
+    const store = await directory()
+    const { employee, profile, assistant } = await assignment(store)
+    database(store).prepare('UPDATE employee_assistants SET workspace = ? WHERE id = ?')
+      .run(join(tmpdir(), 'other-tenant', employee.id, 'workspace'), assistant.id)
+
+    const reassignment = store.assignEmployeeAssistant({ employeeId: employee.id, profileId: profile.id })
+    await expect(reassignment).rejects.toMatchObject({ code: 'invalid-state' })
+    await expect(reassignment).rejects.toThrow('outside the configured tenantRoot')
   })
 
   it('removes safe interrupted reservations and rejects persisted ambiguous ones', async () => {

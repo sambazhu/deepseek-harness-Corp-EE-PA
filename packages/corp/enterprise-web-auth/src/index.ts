@@ -8,7 +8,11 @@ import {
   EnterpriseAuthenticationError,
   type EnterpriseAuthenticationGrant,
 } from '@deepseek-ai/dsh-enterprise-auth'
-import { EnterpriseDirectoryError, type EnterprisePrincipal } from '@deepseek-ai/dsh-enterprise-directory'
+import {
+  EnterpriseDirectoryError,
+  type EmployeeProfileRecord,
+  type EnterprisePrincipal,
+} from '@deepseek-ai/dsh-enterprise-directory'
 import type { EnterpriseIdentitySubject } from '@deepseek-ai/dsh-enterprise-identity'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { renderLoginPage } from './page.ts'
@@ -47,8 +51,8 @@ interface WebSessionRecord {
 export interface EnterpriseWebSessionDescription {
   /** Active directory principal resolved for this request. */
   readonly principal: EnterprisePrincipal
-  /** Non-authoritative display label returned by the login provider. */
-  readonly displayName?: string
+  /** Non-authoritative profile read from the directory for browser presentation. */
+  readonly profile: EmployeeProfileRecord
 }
 
 function cookieValue(header: string | undefined): string | undefined {
@@ -170,9 +174,9 @@ export class EnterpriseWebSessionService extends Service {
   }
 
   /**
-   * Resolve one browser login and its provider-supplied display label.
+   * Resolve one browser login and its persisted employee profile.
    * @param cookieHeader - raw Cookie header from the request.
-   * @returns the active principal and optional display label, or `undefined` when unauthenticated.
+   * @returns the active principal and persisted profile, or `undefined` when unauthenticated.
    */
   async describe(cookieHeader: string | undefined): Promise<EnterpriseWebSessionDescription | undefined> {
     const id = cookieValue(cookieHeader)
@@ -181,9 +185,15 @@ export class EnterpriseWebSessionService extends Service {
     if (record === undefined) return undefined
     const principal = await this.resolve(cookieHeader)
     if (principal === undefined) return undefined
+    const persisted = await this.ctx.enterpriseDirectory.getEmployeeProfile(principal.employeeId)
+    if (persisted === undefined) {
+      throw new EnterpriseDirectoryError('invalid-state', `employee "${principal.employeeId}" has no directory record`)
+    }
     return Object.freeze({
       principal,
-      ...(record.grant.displayName === undefined ? {} : { displayName: record.grant.displayName }),
+      profile: persisted.displayName !== undefined || record.grant.displayName === undefined
+        ? persisted
+        : Object.freeze({ ...persisted, displayName: record.grant.displayName }),
     })
   }
 
@@ -206,15 +216,25 @@ export class EnterpriseWebSessionService extends Service {
   }
 
   private async principalFor(grant: EnterpriseAuthenticationGrant): Promise<EnterprisePrincipal> {
+    let principal: EnterprisePrincipal
     if (this.provisionUnknownEmployees) {
-      return this.ctx.enterpriseDirectory.resolveOrProvisionPrincipal({
+      principal = await this.ctx.enterpriseDirectory.resolveOrProvisionPrincipal({
         subject: grant.subject,
         ...(grant.displayName === undefined ? {} : { displayName: grant.displayName }),
       })
+    } else {
+      const resolved = await this.ctx.enterpriseDirectory.resolvePrincipal(grant.subject)
+      if (resolved === undefined) {
+        throw new EnterpriseDirectoryError('not-found', 'authenticated UMS identity is not bound to an employee')
+      }
+      principal = resolved
     }
-    const principal = await this.ctx.enterpriseDirectory.resolvePrincipal(grant.subject)
-    if (principal === undefined) {
-      throw new EnterpriseDirectoryError('not-found', 'authenticated UMS identity is not bound to an employee')
+    if (grant.profile !== undefined) {
+      await this.ctx.enterpriseDirectory.syncEmployeeProfile({
+        employeeId: principal.employeeId,
+        subject: grant.subject,
+        profile: grant.profile,
+      })
     }
     return principal
   }
@@ -325,7 +345,8 @@ export class EnterpriseWebSessionService extends Service {
             authenticated: true,
             employeeId: description.principal.employeeId,
             roles: description.principal.roles,
-            ...(description.displayName === undefined ? {} : { displayName: description.displayName }),
+            ...(description.profile.displayName === undefined ? {} : { displayName: description.profile.displayName }),
+            departmentPath: description.profile.departmentPath,
           }))
       },
     })

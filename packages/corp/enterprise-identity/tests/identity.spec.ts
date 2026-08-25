@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   employeeId,
   employeeExtensionRevisionId,
+  enterpriseDepartmentId,
   enterpriseChannelAccountId,
   enterpriseChannelConversationId,
   enterpriseIdentitySubject,
@@ -38,5 +39,7 @@ describe('enterprise identity values', () => {
     expect(() => enterpriseChannelAccountId(' bot ')).toThrow(/must be trimmed/)
     expect(() => enterpriseChannelConversationId('')).toThrow(/non-empty/)
     expect(() => enterpriseInboundMessageId('x'.repeat(513))).toThrow(/at most 512/)
+    expect(enterpriseDepartmentId('1534784211993628672')).toBe('1534784211993628672')
+    expect(() => enterpriseDepartmentId(' department ')).toThrow(/must be trimmed/)
   })
 })

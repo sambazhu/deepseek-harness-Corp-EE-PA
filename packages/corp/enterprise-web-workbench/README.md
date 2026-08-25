@@ -24,4 +24,3 @@ None; employee identity, ownership, and channel metadata remain Host authorizati
 
 - Session search delegates to the existing bounded search and then removes unauthorized rows, so `hasMore` remains the underlying global refinement hint.
 - API Gateway Remote endpoints are denied until each endpoint has an employee-resource policy.
-- Department display data is owned by a later UMS directory-enrichment provider.

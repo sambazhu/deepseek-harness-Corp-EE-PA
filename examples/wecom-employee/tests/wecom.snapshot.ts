@@ -1,5 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
+import { wecomIdentitySubject } from '@deepseek-ai/dsh-channel-wecom'
+import { enterpriseDepartmentId } from '@deepseek-ai/dsh-enterprise-identity'
 import {
   callback,
   normalizedReplies,
@@ -90,5 +92,54 @@ it('snapshots assembled WeCom employee replies', async () => {
         "cmd": "aibot_respond_msg",
       },
     ]
+  `)
+})
+
+it('snapshots assembled corporate employee department profile', async () => {
+  active = await setupThroughLoader(CONFIG)
+  const { ctx, principal } = active
+  const profile = await ctx.enterpriseDirectory.syncEmployeeProfile({
+    employeeId: principal.employeeId,
+    subject: wecomIdentitySubject('wecom', 'bot-a', 'user-a'),
+    profile: {
+      displayName: 'Employee U',
+      email: 'employee-u@example.test',
+      departmentId: enterpriseDepartmentId('research'),
+      departmentName: 'Research',
+      departmentPath: [
+        { id: enterpriseDepartmentId('head-office'), name: 'Head Office', level: 1 },
+        { id: enterpriseDepartmentId('technology'), name: 'Technology', level: 2 },
+        { id: enterpriseDepartmentId('research'), name: 'Research', level: 3 },
+      ],
+    },
+  })
+
+  expect({ ...profile, employeeId: '<dynamic>', syncedAt: '<dynamic>' }).toMatchInlineSnapshot(`
+    {
+      "departmentId": "research",
+      "departmentName": "Research",
+      "departmentPath": [
+        {
+          "id": "head-office",
+          "level": 1,
+          "name": "Head Office",
+        },
+        {
+          "id": "technology",
+          "level": 2,
+          "name": "Technology",
+        },
+        {
+          "id": "research",
+          "level": 3,
+          "name": "Research",
+        },
+      ],
+      "displayName": "Employee U",
+      "email": "employee-u@example.test",
+      "employeeId": "<dynamic>",
+      "sourceProviderId": "wecom",
+      "syncedAt": "<dynamic>",
+    }
   `)
 })

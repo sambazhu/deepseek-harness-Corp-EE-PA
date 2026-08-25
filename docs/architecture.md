@@ -16,13 +16,13 @@ There is no privileged core to patch: you extend dsh by mounting a plugin beside
 
 A running `dsh` is a plugin tree composed at boot from ordered layers.
 
-A **profile** is a named composition stored in the Harness home. It lists the bundles it stacks, holds any out-of-tree plugins it installs, and keeps the user's own `cordis.patch.yml`. `web` and `headless` ship as templates.
+A **profile** is a named composition stored in the Harness home. It lists the bundles it stacks, holds any out-of-tree plugins it installs, and keeps the user's own `cordis.patch.yml`. `web`, `corporate`, and `headless` ship as templates.
 
 A **bundle** is a distribution format for Cordis config rows and the code they mount, so whatever it inserts stays patchable by the layers above it.
 
 Each declares itself in its own `package.json` under a `dsh` field: `dsh.profile` lists a profile's bundles, and `dsh.bundle` points at a bundle's patch file.
 
-[`dsh-base`](../packages/bundle/base/README.md) is the first layer of every profile: model adapters, tools, persistence, sandbox and approval policy, settings, credentials, telemetry. [`dsh-web-app`](../packages/bundle/web-app/README.md) adds the browser application; [`dsh-headless`](../packages/bundle/headless/README.md) adds a one-shot runner with no server at all.
+[`dsh-base`](../packages/bundle/base/README.md) is the first layer of every profile: model adapters, tools, persistence, sandbox and approval policy, settings, credentials, telemetry. [`dsh-web-app`](../packages/bundle/web-app/README.md) adds the browser application; [`dsh-corporate-employee`](../packages/bundle/corporate-employee/README.md) adds the corporate control plane and employee Web/WeCom surfaces after it; [`dsh-headless`](../packages/bundle/headless/README.md) adds a one-shot runner with no server at all.
 
 Layers apply to an empty entry list in this order: each bundle in the profile's listed order, then the profile's `cordis.patch.yml`, then the home-level one, then any `--patch` overlay. A patch targets a row by id and replaces its whole config, or inserts new rows.
 
@@ -52,7 +52,7 @@ Here are some core packages that contribute to the Cordis tree.
 
 ## Corporate control plane
 
-The corporate fork adds [`packages/corp`](../packages/corp/README.md) without changing `SessionHeader` or `agent-loop`. `ctx.enterpriseAuth` authenticates the external Web subject, `ctx.enterpriseWebSessions` guards the Web carrier, and authenticated Web and WeCom identities resolve to an opaque employee principal through `ctx.enterpriseDirectory`. `ctx.enterpriseConversations` then authorizes the employee-assistant assignment and durable Session ownership before it creates, resumes, prompts, cancels, or lists an Agent. The SQLite provider stores corporate state in a separately versioned database and derives workspaces under the configured tenant root.
+The corporate fork adds [`packages/corp`](../packages/corp/README.md) without changing `SessionHeader` or `agent-loop`. `ctx.enterpriseAuth` authenticates the external Web subject, `ctx.enterpriseWebSessions` guards the Web carrier, and authenticated Web and WeCom identities resolve to an opaque employee principal through `ctx.enterpriseDirectory`. `ctx.enterpriseConversations` then authorizes the employee-assistant assignment and durable Session ownership before it creates, resumes, prompts, cancels, or lists an Agent. The SQLite provider stores corporate state in a separately versioned database and materializes each assignment's private workspace under the configured tenant root before publishing it.
 
 Agent creation reserves Session ownership before unpublished setup, mounts the ownership-recorded preset there, and commits ownership at the synchronous publication point. Resume rejects missing ownership or a workspace/preset disagreement with the persisted Session header. The broader channel, extension-market, and administrator design remains in the [corporate employee assistant proposal](../.agents/notes/proposed/architecture/2026-08-21-centralized-corporate-employee-assistant.md).
 

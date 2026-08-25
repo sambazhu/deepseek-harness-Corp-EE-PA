@@ -39,7 +39,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 企业代码采用仓库的 Service Definition / Service Provider / Consumer 模式：
 
 - `corp/enterprise-identity` 定义不透明内部 id、外部身份二元组和认证主体值。`corp/enterprise-auth` 定义认证 seam，`corp/enterprise-auth-ums` 实现 UMS password grant，`corp/enterprise-web-auth` 管理不透明的服务端浏览器 Session 和请求守卫。企业微信适配器通过同一目录解析 bot/用户二元组。
-- `corp/enterprise-directory` 定义员工、身份绑定、助理分配、员工渠道账号和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入会话绑定、入站回执、扩展修订和管理员角色。
+- `corp/enterprise-directory` 定义员工、非权威员工资料、身份绑定、助理分配、员工渠道账号和 Session 归属操作；`corp/enterprise-directory-sqlite` 使用独立企业数据库提供这些操作，并随对应交付阶段加入会话绑定、入站回执、扩展修订和管理员角色。
 - `corp/enterprise-conversation` 是唯一可以创建、恢复、输入、取消或列出员工 Session 的 Agent 消费方。`corp/enterprise-web-workbench` 从服务端 Web Session 派生员工 API 视图，在 HTTP、Typert interceptor 和 WebSocket 事件流上应用同一归属检查，并把 Web 创建委托给企业会话服务。`corp/enterprise-web-shell` 在原 Web 主界面提供员工身份、企微绑定和退出入口。
 - `corp/channel-wecom` 管理官方[企业微信 AI 机器人长连接 SDK](https://github.com/WecomTeam/aibot-node-sdk)、员工机器人验证、连接健康、帧确认、去重准入、回复传输和渠道错误。`corp/enterprise-wecom-web` 管理经过认证的员工绑定页面。
 - `corp/employee-extension-market` 投影企业 MCP 和 skill 目录、管理员工安装项和凭据，并在 agent setup 中组合不可变的扩展修订。
@@ -56,7 +56,7 @@ Web 和企业微信身份汇聚到 `employeeId`，但保留不同的 `Conversati
 
 标准工作区为 `/data/dsh/tenants/<employeeId>/workspace`，其中不透明 id 满足强化租户 id pattern。Web 和企业微信共享该工作区。spawn 的命令继续通过现有强化 bwrap profile，Host 侧 Session、附件、凭据、skill、MCP 和管理 API 则分别执行归属检查。
 
-Web 网关把员工账号和密码直接提交到配置的 UMS 部署。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在服务端登录 grant 内，第一版仅用于退出；token 刷新和 OA 浏览器登录延后。企业网络中的 UMS 同时存在带前缀的网关端点和无前缀的直连节点端点，因此部署可以选择网关基础 URL 或完整的 token/logout 端点对，无需修改代码或增加代理。在稳定映射表交付前，UMS 错误保留原始错误码和消息。
+Web 网关把员工账号和密码直接提交到配置的 UMS 部署。它使用登录响应中永久稳定且与人员查询 id 一致的 `data.id` 作为外部 subject，并在配置允许时原子创建首个内部员工绑定。UMS access token 只保留在 provider 内部，用于人员查询、部门树查询和退出；token 刷新和 OA 浏览器登录延后。资料查询成功时，只有选中的人员 `id` 精确等于已认证 subject，才会刷新非权威目录快照；查询失败会保留上次快照，不会拒绝原本有效的登录。企业网络中的 UMS 同时存在带前缀的网关端点和无前缀的直连节点端点，因此部署可以选择网关基础 URL 或完整的认证与资料端点对，无需修改代码或增加代理。在稳定映射表交付前，UMS 错误保留原始错误码和消息。详细同步决策见 [UMS 员工与部门资料同步](../../implemented/feature/2026-08-24-ums-employee-directory-profile.md)。
 
 Web 网关绝不信任未经服务端解析的员工 id、工作区路径、Session id 或角色。进程内不透明 cookie Session 在 HTTP 和 upgrade 分发前执行守卫，并在每次请求时重新检查员工仍为 active。连接层允许一个部署插件为每项 HTTP、Typert interceptor 和 WebSocket 请求选择 `ApiProxy` 视图；企业工作台使用该扩展点过滤 Session、搜索、工作区、附件、导出和事件，并拒绝员工访问 Host 文件、设置、凭据和模型配置。现有本地 Models 和凭据管理界面变为仅管理员可用；员工只能使用获分配 `AssistantProfile` 的 preset 和模型策略。
 

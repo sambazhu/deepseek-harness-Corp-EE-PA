@@ -1,5 +1,8 @@
 import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -230,6 +233,12 @@ async function close(ctx: Context, wire: FixtureServer): Promise<void> {
   await new Promise<void>((resolve) => { wire.server.close(() => { resolve() }) })
 }
 
+function fixtureTenantRoot(ctx: Context): string {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-wecom-tenant-'))
+  ctx.effect(() => () => { rmSync(root, { recursive: true, force: true }) })
+  return join(root, 'tenants')
+}
+
 async function makeHarness(ctx: Context, wire: FixtureServer, principal: EnterprisePrincipal): Promise<WecomHarness> {
   const socket = wire.connections[0]
   if (socket === undefined) throw new Error('fixture WebSocket was not connected')
@@ -264,7 +273,7 @@ export async function setupDirect(options: {
   const ctx = new Context()
   try {
     await ctx.plugin(FixtureCredentials, options.missingSecret === undefined ? {} : { missing: options.missingSecret })
-    await ctx.plugin(SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: '/data/dsh/tenants' })
+    await ctx.plugin(SqliteEnterpriseDirectory, { path: ':memory:', tenantRoot: fixtureTenantRoot(ctx) })
     const { profileId, principal } = await provision(ctx, options)
     await ctx.plugin(FixtureConversations, options.conversation)
     await ctx.plugin(EnterpriseWecomChannels, {
@@ -290,6 +299,7 @@ export async function setupThroughLoader(
   const wire = await fixtureServer()
   const ctx = new Context()
   try {
+    const tenantRoot = fixtureTenantRoot(ctx)
     ctx.baseUrl = new URL('./', pathToFileURL(configPath)).href
     await ctx.plugin(Loader)
     ctx.loader.builtins.include = Include
@@ -308,7 +318,13 @@ export async function setupThroughLoader(
         return modules.get(specifier)
       },
     } as unknown as NonNullable<typeof ctx.loader.internal>
-    await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
+    await ctx.loader.create({
+      name: 'cordis:include',
+      config: {
+        path: pathToFileURL(configPath).href,
+        patches: [{ id: 'directory', config: { path: ':memory:', tenantRoot } }],
+      },
+    })
     await ctx.loader.await()
     const { profileId, principal } = await provision(ctx, options)
     await ctx.loader.create({

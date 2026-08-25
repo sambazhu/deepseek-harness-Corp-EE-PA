@@ -1,0 +1,55 @@
+# The centralized corporate employee layer. It follows dsh-base and
+# dsh-web-app, inserting the corporate control plane, employee Web facade,
+# WeCom private channel, browser identity controls, and a production-visible
+# console logger. Deployment-specific values come from the launch environment;
+# a profile layer may replace any complete row config.
+
+- insert:
+    - id: logger-console
+      name: '@deepseek-ai/cordis-plugin-logger-console'
+      config:
+        levels:
+          default: 2
+
+    - id: enterprise-directory
+      name: '@deepseek-ai/dsh-enterprise-directory-sqlite'
+      config:
+        path: !!js dshHomePath('enterprise-directory.sqlite')
+        tenantRoot: !!js process.env.DSH_CORP_TENANT_ROOT
+
+    - id: enterprise-model-policy
+      name: '@deepseek-ai/dsh-enterprise-model-policy'
+      config:
+        policies:
+          - id: !!js process.env.DSH_CORP_MODEL_POLICY_ID
+            provider: !!js process.env.DSH_CORP_MODEL_PROVIDER
+            model: !!js process.env.DSH_CORP_MODEL
+            reasoningEffort: !!js process.env.DSH_CORP_REASONING_EFFORT
+
+    - id: enterprise-auth
+      name: '@deepseek-ai/dsh-enterprise-auth-ums'
+      config:
+        clientId: !!js process.env.DSH_UMS_CLIENT_ID
+
+    - id: enterprise-web-auth
+      name: '@deepseek-ai/dsh-enterprise-web-auth'
+      config: {}
+
+    - id: enterprise-conversations
+      name: '@deepseek-ai/dsh-enterprise-conversation'
+
+    - id: enterprise-wecom-channel
+      name: '@deepseek-ai/dsh-channel-wecom'
+      config:
+        assistantProfileId: !!js process.env.DSH_CORP_ASSISTANT_PROFILE_ID
+
+    - id: enterprise-wecom-web
+      name: '@deepseek-ai/dsh-enterprise-wecom-web'
+
+    - id: enterprise-web-workbench
+      name: '@deepseek-ai/dsh-enterprise-web-workbench'
+      config:
+        assistantProfileId: !!js process.env.DSH_CORP_ASSISTANT_PROFILE_ID
+
+    - id: enterprise-web-shell
+      name: '@deepseek-ai/dsh-enterprise-web-shell'

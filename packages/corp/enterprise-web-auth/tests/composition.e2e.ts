@@ -53,11 +53,36 @@ async function mockUms(): Promise<string> {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(chunk as Buffer)
       const body = new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
-      const logout = new URL(req.url ?? '/', 'http://x').pathname.endsWith('/logout')
+      const pathname = new URL(req.url ?? '/', 'http://x').pathname
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(logout
-        ? { err_code: 0, err_msg: '成功', data: '退出成功' }
-        : {
+      if (pathname.endsWith('/logout')) {
+        res.end(JSON.stringify({ err_code: 0, err_msg: '成功', data: '退出成功' }))
+      } else if (pathname.endsWith('/sys/user/v1/page')) {
+        res.end(JSON.stringify({
+          err_code: 0,
+          err_msg: '成功',
+          data: {
+            records: [{
+              id: '1382279592932413440',
+              name: 'Employee U',
+              deptId: 'dept-secondary',
+              deptName: 'Technology',
+            }],
+          },
+        }))
+      } else if (pathname.endsWith('/sys/dept/v1/list/tree/0')) {
+        res.end(JSON.stringify({
+          err_code: 0,
+          err_msg: '成功',
+          data: [{
+            id: 'dept-primary',
+            name: 'Head Office',
+            deptLevel: 1,
+            children: [{ id: 'dept-secondary', name: 'Technology', deptLevel: 2, children: [] }],
+          }],
+        }))
+      } else {
+        res.end(JSON.stringify({
           err_code: 0,
           err_msg: '成功',
           data: {
@@ -68,6 +93,7 @@ async function mockUms(): Promise<string> {
             name: 'Employee U',
           },
         }))
+      }
     }
     handle().catch((error: unknown) => { res.destroy(error instanceof Error ? error : new Error(String(error))) })
   })
@@ -148,7 +174,14 @@ describe('assembled enterprise Web authentication', () => {
     const cookie = login.headers.get('set-cookie')?.split(';', 1)[0]
     const session = await fetch(`${baseURL}/corp/auth/session`, { headers: { cookie: cookie! } })
     expect(session.status).toBe(200)
-    await expect(session.json()).resolves.toMatchObject({ authenticated: true, roles: ['employee'] })
+    await expect(session.json()).resolves.toMatchObject({
+      authenticated: true,
+      roles: ['employee'],
+      departmentPath: [
+        { id: 'dept-primary', name: 'Head Office', level: 1 },
+        { id: 'dept-secondary', name: 'Technology', level: 2 },
+      ],
+    })
   })
 
   it('renders and submits the login form in a real browser', { timeout: 60_000 }, async () => {

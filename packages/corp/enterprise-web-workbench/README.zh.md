@@ -24,4 +24,3 @@ Web 新会话使用配置的管理员 `assistantProfileId`，并通过 `ctx.ente
 
 - Session 搜索先委托现有的有界搜索再删除未授权行，因此 `hasMore` 仍是底层全局范围的细化提示。
 - 在每个 API Gateway Remote 端点具有员工资源策略前，这些端点全部拒绝。
-- 部门展示数据由后续 UMS 目录补全 provider 负责。
