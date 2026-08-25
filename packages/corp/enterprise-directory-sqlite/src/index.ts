@@ -1,6 +1,7 @@
 /** SQLite provider for the corporate employee directory. @module @deepseek-ai/dsh-enterprise-directory-sqlite */
 
 import { randomUUID } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -203,6 +204,35 @@ export function resolveSpec(config: Config): ResolvedSpec {
     path: config.path === ':memory:' ? config.path : resolve(config.path),
     tenantRoot: resolve(config.tenantRoot),
     journalMode: config.journalMode ?? 'wal',
+  }
+}
+
+function ensurePrivateDirectory(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  const stat = lstatSync(path)
+  if (!stat.isDirectory()) {
+    throw new EnterpriseDirectoryError('invalid-state', `employee workspace path "${path}" must be a real directory`)
+  }
+  chmodSync(path, 0o700)
+}
+
+function provisionWorkspace(tenantRoot: string, employee: string): string {
+  const employeeRoot = join(tenantRoot, employee)
+  const workspace = join(employeeRoot, 'workspace')
+  try {
+    mkdirSync(tenantRoot, { recursive: true, mode: 0o700 })
+    const rootStat = lstatSync(tenantRoot)
+    if (!rootStat.isDirectory()) {
+      throw new EnterpriseDirectoryError('invalid-state', `enterprise directory tenantRoot "${tenantRoot}" must be a real directory`)
+    }
+    ensurePrivateDirectory(employeeRoot)
+    ensurePrivateDirectory(workspace)
+    return workspace
+  } catch (error: unknown) {
+    throw new EnterpriseDirectoryError(
+      'invalid-state',
+      `employee workspace "${workspace}" could not be provisioned: ${String(error)}`,
+    )
   }
 }
 
@@ -665,10 +695,15 @@ export class SqliteEnterpriseDirectory extends EnterpriseDirectory {
       if (profile === undefined) throw new EnterpriseDirectoryError('not-found', `assistant profile "${input.profileId}" was not found`)
       if (profile.status !== 'active') throw new EnterpriseDirectoryError('disabled', `assistant profile "${input.profileId}" is disabled`)
       const existing = one<AssistantRow>(db.prepare('SELECT * FROM employee_assistants WHERE employee_id = ? AND profile_id = ?'), input.employeeId, input.profileId)
-      if (existing !== undefined) return assistantRecord(existing)
+      const workspace = provisionWorkspace(this.spec.tenantRoot, input.employeeId)
+      if (existing !== undefined) {
+        if (existing.workspace !== workspace) {
+          throw new EnterpriseDirectoryError('invalid-state', `employee assistant "${existing.id}" has a workspace outside the configured tenantRoot`)
+        }
+        return assistantRecord(existing)
+      }
       const now = Date.now()
       const id = employeeAssistantId(randomUUID())
-      const workspace = join(this.spec.tenantRoot, input.employeeId, 'workspace')
       db.prepare('INSERT INTO employee_assistants VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, input.employeeId, input.profileId, workspace, input.extensionRevisionId ?? null, 'active', now, now)
       return Object.freeze({ id, employeeId: input.employeeId, profileId: input.profileId, workspace, ...(input.extensionRevisionId === undefined ? {} : { extensionRevisionId: input.extensionRevisionId }), status: 'active' as const, createdAt: now, updatedAt: now })

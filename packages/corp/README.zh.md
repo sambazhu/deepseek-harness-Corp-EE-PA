@@ -4,6 +4,8 @@
 
 企业控制平面包把员工身份和 Host 授权保留在上游 Session 格式与 Agent loop 之外。渠道适配器先把已认证外部身份解析为内部 principal，再使用会话服务，不直接驱动 Agent 或 Session 持久化。
 
+可部署的 [`corporate` profile 组合包](../bundle/corporate-employee/README.md)把这些包与标准 Web 应用组装在一起，并负责完整的安装依赖闭包。
+
 | 包 | 职责 | ctx key |
 |---|---|---|
 | [`enterprise-identity/`](enterprise-identity/README.md) | 不透明内部 id、外部身份元组和可信 principal 值 | — |

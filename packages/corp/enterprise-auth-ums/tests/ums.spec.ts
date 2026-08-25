@@ -8,6 +8,7 @@ import CredentialProvider, {
   type ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
 import UmsEnterpriseAuthenticationProvider, { type Config } from '@deepseek-ai/dsh-enterprise-auth-ums'
+import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
 
 class MemoryCredentials extends CredentialProvider {
   constructor(ctx: Context, private value?: string) {
@@ -94,9 +95,13 @@ async function provider(
     clientSecretRef: 'UMS_TEST_SECRET',
     timeoutMs: 2_000,
   },
+  environment: Readonly<Record<string, string>> = {},
 ): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
+  ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([
+    { source: 'process', values: environment },
+  ]))
   await ctx.plugin(MemoryCredentials, secret)
   await ctx.plugin(UmsEnterpriseAuthenticationProvider, {
     ...endpoints,
@@ -214,7 +219,7 @@ describe('UMS enterprise authentication provider', () => {
       logoutEndpoint: `${direct.baseURL}/oauth/logout`,
       userEndpoint: `${direct.baseURL}/sys/user/v1/page`,
       departmentTreeEndpoint: `${direct.baseURL}/sys/dept/v1/list/tree/0`,
-    }, 'client-secret')
+    }, 'client-secret', undefined, { DSH_UMS_BASE_URL: gateway.baseURL })
 
     const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'p' })
     await grant.logout()
@@ -224,6 +229,29 @@ describe('UMS enterprise authentication provider', () => {
       '/oauth/token', '/sys/user/v1/page', '/oauth/logout',
     ])
     expect(direct.requests[1]?.json).toMatchObject({ userName: 'u' })
+  })
+
+  it('resolves omitted endpoints through the launch environment snapshot', async () => {
+    const mock = await ums([
+      {
+        err_code: 0,
+        err_msg: '成功',
+        data: { access_token: 'environment-token', expires_in: 60, id: 'environment-user' },
+      },
+      { err_code: 0, err_msg: '成功', data: { records: [{ id: 'environment-user', name: 'Environment User' }] } },
+      { err_code: 0, err_msg: '成功' },
+    ])
+    servers.push(mock.server)
+    const ctx = await provider({}, 'client-secret', undefined, { DSH_UMS_BASE_URL: mock.baseURL })
+
+    const grant = await ctx.enterpriseAuth.authenticatePassword({ username: 'u', password: 'p' })
+    await grant.logout()
+
+    expect(mock.requests.map(request => request.path)).toEqual([
+      '/ums-service/oauth/token',
+      '/ums-service/sys/user/v1/page',
+      '/ums-service/oauth/logout',
+    ])
   })
 
   it('loads a direct-node endpoint pair without a gateway base URL', async () => {

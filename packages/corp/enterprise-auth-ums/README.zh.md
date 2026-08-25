@@ -4,7 +4,7 @@
 
 `ctx.enterpriseAuth` 的 UMS Provider。它提交 `grant_type=password`，把稳定的响应字段 `data.id` 映射为 `EnterpriseIdentitySubject`，并把 access token 只保留在 provider 运行时中，用于人员查询、部门树查询和退出。每次登录都从 `ctx.credentials` 解析 UMS client secret；token 不会进入目录或浏览器。
 
-配置必须提供 `clientId` 和一种 UMS 认证地址形式。网关部署提供 `baseURL`，provider 从中派生 `/ums-service` 下的 token、logout、人员分页和根部门树 URL；直连节点部署同时提供完整的 `tokenEndpoint` 与 `logoutEndpoint` URL，并可增加完整的 `userEndpoint` 与 `departmentTreeEndpoint` 端点对。完整端点对优先于 `baseURL`，因此切换部署拓扑只需修改配置。
+配置必须提供 `clientId` 和一种 UMS 认证地址形式。网关部署提供 `baseURL`，provider 从中派生 `/ums-service` 下的 token、logout、人员分页和根部门树 URL；直连节点部署同时提供完整的 `tokenEndpoint` 与 `logoutEndpoint` URL，并可增加完整的 `userEndpoint` 与 `departmentTreeEndpoint` 端点对。完整端点对优先于 `baseURL`。Config 字面值优先于启动环境快照；未提供的值分别从 `DSH_UMS_BASE_URL`、`DSH_UMS_TOKEN_ENDPOINT`、`DSH_UMS_LOGOUT_ENDPOINT`、`DSH_UMS_USER_ENDPOINT` 与 `DSH_UMS_DEPARTMENT_TREE_ENDPOINT` 解析。
 
 网关：
 

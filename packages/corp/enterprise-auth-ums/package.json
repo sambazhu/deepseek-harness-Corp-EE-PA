@@ -20,6 +20,7 @@
     "@deepseek-ai/dsh-enterprise-auth": "workspace:^",
     "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
+    "@deepseek-ai/dsh-launch-environment": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@deepseek-ai/dsh-enterprise-auth": "workspace:^",
     "@deepseek-ai/dsh-enterprise-identity": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
+    "@deepseek-ai/dsh-launch-environment": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }
 }

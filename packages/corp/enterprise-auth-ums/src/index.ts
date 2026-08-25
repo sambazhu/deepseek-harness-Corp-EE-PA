@@ -15,19 +15,20 @@ import {
   type EnterpriseEmployeeProfile,
   type IdentityProviderId,
 } from '@deepseek-ai/dsh-enterprise-identity'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { z as wire } from 'zod'
 
 /** UMS provider configuration. */
 export interface Config {
-  /** UMS gateway origin used to derive the standard gateway endpoints. */
+  /** UMS gateway origin used to derive standard endpoints; omitted resolves `DSH_UMS_BASE_URL`. */
   baseURL?: string
-  /** Complete UMS password-token URL; configure together with `logoutEndpoint`. */
+  /** Complete password-token URL; omitted resolves `DSH_UMS_TOKEN_ENDPOINT`. */
   tokenEndpoint?: string
-  /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
+  /** Complete logout URL; omitted resolves `DSH_UMS_LOGOUT_ENDPOINT`. */
   logoutEndpoint?: string
-  /** Complete UMS personnel-query URL; configure together with `departmentTreeEndpoint`. */
+  /** Complete personnel-query URL; omitted resolves `DSH_UMS_USER_ENDPOINT`. */
   userEndpoint?: string
-  /** Complete UMS root department-tree URL; configure together with `userEndpoint`. */
+  /** Complete root department-tree URL; omitted resolves `DSH_UMS_DEPARTMENT_TREE_ENDPOINT`. */
   departmentTreeEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
@@ -114,6 +115,43 @@ const departmentSchema: wire.ZodType<DepartmentData> = wire.lazy(() => wire.obje
 const departmentTreeSchema = wire.array(departmentSchema)
 
 type URLField = 'baseURL' | 'tokenEndpoint' | 'logoutEndpoint' | 'userEndpoint' | 'departmentTreeEndpoint'
+
+const ENDPOINT_ENVIRONMENT = {
+  baseURL: 'DSH_UMS_BASE_URL',
+  tokenEndpoint: 'DSH_UMS_TOKEN_ENDPOINT',
+  logoutEndpoint: 'DSH_UMS_LOGOUT_ENDPOINT',
+  userEndpoint: 'DSH_UMS_USER_ENDPOINT',
+  departmentTreeEndpoint: 'DSH_UMS_DEPARTMENT_TREE_ENDPOINT',
+} as const satisfies Record<URLField, string>
+
+function resolveEndpointEnvironment(ctx: Context, config: Config): Config {
+  const environment = launchEnvironmentOf(ctx)
+  const endpoint = (field: URLField): string | undefined => {
+    const value = environment.get(ENDPOINT_ENVIRONMENT[field])?.value
+    return value === undefined || value.length === 0 ? undefined : value
+  }
+  const {
+    baseURL: configuredBaseURL,
+    tokenEndpoint: configuredTokenEndpoint,
+    logoutEndpoint: configuredLogoutEndpoint,
+    userEndpoint: configuredUserEndpoint,
+    departmentTreeEndpoint: configuredDepartmentTreeEndpoint,
+    ...rest
+  } = config
+  const baseURL = configuredBaseURL ?? endpoint('baseURL')
+  const tokenEndpoint = configuredTokenEndpoint ?? endpoint('tokenEndpoint')
+  const logoutEndpoint = configuredLogoutEndpoint ?? endpoint('logoutEndpoint')
+  const userEndpoint = configuredUserEndpoint ?? endpoint('userEndpoint')
+  const departmentTreeEndpoint = configuredDepartmentTreeEndpoint ?? endpoint('departmentTreeEndpoint')
+  return {
+    ...rest,
+    ...(baseURL === undefined ? {} : { baseURL }),
+    ...(tokenEndpoint === undefined ? {} : { tokenEndpoint }),
+    ...(logoutEndpoint === undefined ? {} : { logoutEndpoint }),
+    ...(userEndpoint === undefined ? {} : { userEndpoint }),
+    ...(departmentTreeEndpoint === undefined ? {} : { departmentTreeEndpoint }),
+  }
+}
 
 function parseHttpURL(value: string, field: URLField): URL {
   if (/[\r\n\u2028\u2029]/u.test(value)) {
@@ -207,7 +245,7 @@ export class UmsEnterpriseAuthenticationProvider extends EnterpriseAuthenticatio
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
-    this.spec = resolveSpec(config)
+    this.spec = resolveSpec(resolveEndpointEnvironment(ctx, config))
   }
 
   private async postForm(url: string, body: URLSearchParams): Promise<unknown> {

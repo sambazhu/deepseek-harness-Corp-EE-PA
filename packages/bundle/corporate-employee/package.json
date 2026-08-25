@@ -1,0 +1,65 @@
+{
+  "name": "@deepseek-ai/dsh-corporate-employee",
+  "description": "The centralized corporate employee Web and WeCom profile bundle over dsh-base and dsh-web-app",
+  "version": "0.1.0-rc.8",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/bundle/corporate-employee"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./invariant": {
+      "types": "./lib/types/invariant.d.ts",
+      "default": "./lib/invariant.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/invariant.js",
+    "cordis.patch.yml",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis-plugin-logger-console": "workspace:^",
+    "@deepseek-ai/dsh-channel-wecom": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-auth-ums": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-conversation": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-directory-sqlite": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-model-policy": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-web-auth": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-web-shell": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-web-workbench": "workspace:^",
+    "@deepseek-ai/dsh-enterprise-wecom-web": "workspace:^"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/cordis-plugin-include": "workspace:^",
+    "@deepseek-ai/cordis-plugin-loader": "workspace:^",
+    "@deepseek-ai/dsh-app-boot": "workspace:^",
+    "@deepseek-ai/dsh-invariants": "workspace:^",
+    "js-yaml": "^4.1.0"
+  }
+}

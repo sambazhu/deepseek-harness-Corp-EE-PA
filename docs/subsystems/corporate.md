@@ -37,7 +37,7 @@ New Web conversations are created through `ctx.enterpriseConversations` with `ch
 | `ChannelConversationBindingRecord` | Atomic mapping from one channel account/conversation to its employee-owned Session. |
 | `InboundReceiptRecord` | Durable provider-message admission, exact Harness input identity, terminal reply, and delivery state. |
 
-The SQLite provider derives each workspace as `<tenantRoot>/<employeeId>/workspace`. The directory rejects disabled employees, profiles, and assignments before it reserves a Session.
+The SQLite provider creates each workspace as `<tenantRoot>/<employeeId>/workspace` before publishing its assistant assignment, normalizes private directory permissions, and rejects link-shaped or non-directory path components. Repeating an assignment recreates a missing canonical workspace. The directory rejects disabled employees, profiles, and assignments before it reserves a Session.
 
 ## Ownership publication and recovery
 

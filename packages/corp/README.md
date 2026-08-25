@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 Corporate control-plane packages keep employee identity and Host authorization outside the upstream Session format and Agent loop. Channel adapters resolve an authenticated external subject to an internal principal, then use the conversation service instead of driving Agents or Session persistence directly.
 
+The deployable [`corporate` profile bundle](../bundle/corporate-employee/README.md) composes these packages with the standard Web application and owns their installation dependency closure.
+
 | Package | Role | ctx key |
 |---|---|---|
 | [`enterprise-identity/`](enterprise-identity/README.md) | Opaque internal ids, external identity tuples, and trusted principal values | — |

@@ -37,7 +37,7 @@ Web 新会话通过 `ctx.enterpriseConversations` 创建并记录 `channelId=web
 | `ChannelConversationBindingRecord` | 从一个渠道账号/会话到员工归属 Session 的原子映射。 |
 | `InboundReceiptRecord` | 持久化 provider 消息准入、精确 Harness 输入标识、终态回复和投递状态。 |
 
-SQLite provider 将每个工作区派生为 `<tenantRoot>/<employeeId>/workspace`。目录在预留 Session 前拒绝已停用的员工、配置和分配记录。
+SQLite provider 会在发布助理分配前创建 `<tenantRoot>/<employeeId>/workspace`，规范私有目录权限，并拒绝路径中出现符号链接或非目录。重复执行分配会重建缺失的规范 workspace。目录在预留 Session 前拒绝已停用的员工、配置和分配记录。
 
 ## 所有权发布与恢复
 

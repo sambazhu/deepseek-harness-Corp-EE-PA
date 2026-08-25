@@ -636,15 +636,15 @@ Requires: `credentials`
 ```ts config-catalog
 /** UMS provider configuration. */
 export interface Config {
-  /** UMS gateway origin used to derive the standard gateway endpoints. */
+  /** UMS gateway origin used to derive standard endpoints; omitted resolves `DSH_UMS_BASE_URL`. */
   baseURL?: string
-  /** Complete UMS password-token URL; configure together with `logoutEndpoint`. */
+  /** Complete password-token URL; omitted resolves `DSH_UMS_TOKEN_ENDPOINT`. */
   tokenEndpoint?: string
-  /** Complete UMS logout URL; configure together with `tokenEndpoint`. */
+  /** Complete logout URL; omitted resolves `DSH_UMS_LOGOUT_ENDPOINT`. */
   logoutEndpoint?: string
-  /** Complete UMS personnel-query URL; configure together with `departmentTreeEndpoint`. */
+  /** Complete personnel-query URL; omitted resolves `DSH_UMS_USER_ENDPOINT`. */
   userEndpoint?: string
-  /** Complete UMS root department-tree URL; configure together with `userEndpoint`. */
+  /** Complete root department-tree URL; omitted resolves `DSH_UMS_DEPARTMENT_TREE_ENDPOINT`. */
   departmentTreeEndpoint?: string
   /** Stable deployment-local identity provider id. */
   providerId?: string
@@ -659,7 +659,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/corp/enterprise-auth-ums/src/index.ts:21`](../packages/corp/enterprise-auth-ums/src/index.ts)
+Source: [`packages/corp/enterprise-auth-ums/src/index.ts:22`](../packages/corp/enterprise-auth-ums/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-directory-sqlite"></a>
 
@@ -680,7 +680,7 @@ export interface Config {
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
-Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:65`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
+Source: [`packages/corp/enterprise-directory-sqlite/src/index.ts:66`](../packages/corp/enterprise-directory-sqlite/src/index.ts)
 
 <a id="deepseek-aidsh-enterprise-model-policy"></a>
 
@@ -3550,6 +3550,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@deepseek-ai/dsh-client-web` ([`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts))
 - `@deepseek-ai/dsh-cmdline` ([`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts))
 - `@deepseek-ai/dsh-code-runtime-python` ([`packages/code-runtime/code-runtime-python/src/index.ts`](../packages/code-runtime/code-runtime-python/src/index.ts))
+- `@deepseek-ai/dsh-corporate-employee` ([`packages/bundle/corporate-employee/src/index.ts`](../packages/bundle/corporate-employee/src/index.ts))
 - `@deepseek-ai/dsh-enterprise-identity` ([`packages/corp/enterprise-identity/src/index.ts`](../packages/corp/enterprise-identity/src/index.ts))
 - `@deepseek-ai/dsh-home-paths` ([`packages/util/home-paths/src/index.ts`](../packages/util/home-paths/src/index.ts))
 - `@deepseek-ai/dsh-hook-protocol` ([`packages/hooks/hook-protocol/src/index.ts`](../packages/hooks/hook-protocol/src/index.ts))

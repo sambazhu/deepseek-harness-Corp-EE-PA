@@ -16,13 +16,13 @@
 
 运行中的 `dsh` 是一棵插件树，由启动时按序叠加的各层组合而成。
 
-**profile** 是存放在 Harness home 中的具名组装。它列出自己叠放的组合包，存放自己安装的树外插件，并保存用户自己的 `cordis.patch.yml`。`web` 和 `headless` 作为模板随发行版交付。
+**profile** 是存放在 Harness home 中的具名组装。它列出自己叠放的组合包，存放自己安装的树外插件，并保存用户自己的 `cordis.patch.yml`。`web`、`corporate` 和 `headless` 作为模板随发行版交付。
 
 **组合包**是 Cordis 配置项及其挂载代码的分发格式，因此它插入的内容始终可被其上各层 patch。
 
 两者都在各自的 `package.json` 中通过 `dsh` 字段声明自己：`dsh.profile` 列出一个 profile 的组合包，`dsh.bundle` 指向一个组合包的 patch 文件。
 
-[`dsh-base`](../packages/bundle/base/README.md) 是每个 profile 的第一层：模型适配器、工具、持久化、沙箱与审批策略、设置、凭据、遥测。[`dsh-web-app`](../packages/bundle/web-app/README.md) 增加浏览器应用；[`dsh-headless`](../packages/bundle/headless/README.md) 增加一次性运行器，且完全不带服务器。
+[`dsh-base`](../packages/bundle/base/README.md) 是每个 profile 的第一层：模型适配器、工具、持久化、沙箱与审批策略、设置、凭据、遥测。[`dsh-web-app`](../packages/bundle/web-app/README.md) 增加浏览器应用；[`dsh-corporate-employee`](../packages/bundle/corporate-employee/README.md) 在其后增加企业控制平面以及员工 Web／企微界面；[`dsh-headless`](../packages/bundle/headless/README.md) 增加一次性运行器，且完全不带服务器。
 
 各层按此顺序应用在空条目列表之上：先按 profile 列出的顺序应用每个组合包，然后是 profile 的 `cordis.patch.yml`，然后是 home 级的那份，最后是任意 `--patch` overlay。一条 patch 按 id 定位某个条目并替换其整个 config，或插入新条目。
 
@@ -54,7 +54,7 @@ dsh --profile web --dump-config
 
 ## 企业控制平面
 
-企业 fork 在不修改 `SessionHeader` 或 `agent-loop` 的前提下增加 [`packages/corp`](../packages/corp/README.md)。`ctx.enterpriseAuth` 对外部 Web subject 执行认证，`ctx.enterpriseWebSessions` 守卫 Web 载体，随后通过认证的 Web 与企业微信身份由 `ctx.enterpriseDirectory` 解析为不透明员工主体。`ctx.enterpriseConversations` 在创建、恢复、提示、取消或列出 Agent 之前，校验员工助理分配和持久 Session 归属。SQLite 提供方把企业状态保存在独立版本数据库中，并在配置的租户根目录下派生工作区。
+企业 fork 在不修改 `SessionHeader` 或 `agent-loop` 的前提下增加 [`packages/corp`](../packages/corp/README.md)。`ctx.enterpriseAuth` 对外部 Web subject 执行认证，`ctx.enterpriseWebSessions` 守卫 Web 载体，随后通过认证的 Web 与企业微信身份由 `ctx.enterpriseDirectory` 解析为不透明员工主体。`ctx.enterpriseConversations` 在创建、恢复、提示、取消或列出 Agent 之前，校验员工助理分配和持久 Session 归属。SQLite 提供方把企业状态保存在独立版本数据库中，并在发布每项分配前，于配置的租户根目录下创建其私有工作区。
 
 Agent 创建会在未发布 setup 前预留 Session 归属，在该 setup 中挂载归属记录指定的 preset，并在同步发布点提交归属。恢复流程会拒绝缺失归属，或工作区/preset 与持久化 Session header 不一致的情况。更完整的渠道、扩展市场和管理员设计记录在[企业员工助理提案](../.agents/notes/proposed/architecture/2026-08-21-centralized-corporate-employee-assistant.md)中。
 

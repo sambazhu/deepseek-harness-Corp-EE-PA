@@ -177,6 +177,9 @@ importers:
       '@deepseek-ai/dsh-cordis-client-runner':
         specifier: workspace:^
         version: link:../../packages/extensions/cordis-client-runner
+      '@deepseek-ai/dsh-corporate-employee':
+        specifier: workspace:^
+        version: link:../../packages/bundle/corporate-employee
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:^
         version: link:../../packages/fs/fs-local
@@ -1244,6 +1247,58 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+
+  packages/bundle/corporate-employee:
+    dependencies:
+      '@deepseek-ai/cordis-plugin-logger-console':
+        specifier: workspace:^
+        version: link:../../../vendor/logger-console
+      '@deepseek-ai/dsh-channel-wecom':
+        specifier: workspace:^
+        version: link:../../corp/channel-wecom
+      '@deepseek-ai/dsh-enterprise-auth-ums':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-auth-ums
+      '@deepseek-ai/dsh-enterprise-conversation':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-conversation
+      '@deepseek-ai/dsh-enterprise-directory-sqlite':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-directory-sqlite
+      '@deepseek-ai/dsh-enterprise-model-policy':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-model-policy
+      '@deepseek-ai/dsh-enterprise-web-auth':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-web-auth
+      '@deepseek-ai/dsh-enterprise-web-shell':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-web-shell
+      '@deepseek-ai/dsh-enterprise-web-workbench':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-web-workbench
+      '@deepseek-ai/dsh-enterprise-wecom-web':
+        specifier: workspace:^
+        version: link:../../corp/enterprise-wecom-web
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-include':
+        specifier: workspace:^
+        version: link:../../../vendor/include
+      '@deepseek-ai/cordis-plugin-loader':
+        specifier: workspace:^
+        version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-app-boot':
+        specifier: workspace:^
+        version: link:../../boot/app-boot
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      js-yaml:
+        specifier: ^4.1.0
+        version: 4.2.0
 
   packages/bundle/headless:
     dependencies:
@@ -3890,6 +3945,9 @@ importers:
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-launch-environment':
+        specifier: workspace:^
+        version: link:../../util/launch-environment
 
   packages/corp/enterprise-conversation:
     devDependencies:

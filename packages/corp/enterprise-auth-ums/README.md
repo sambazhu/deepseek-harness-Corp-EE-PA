@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 UMS provider for `ctx.enterpriseAuth`. It submits `grant_type=password`, maps the stable response `data.id` to an `EnterpriseIdentitySubject`, and retains the access token only inside provider runtime for personnel lookup, department-tree lookup, and logout. The UMS client secret is resolved from `ctx.credentials` for each login; tokens never enter the directory or browser.
 
-Configuration requires `clientId` and one UMS authentication address form. A gateway deployment supplies `baseURL`; the provider derives token, logout, personnel-page, and root department-tree URLs under `/ums-service`. A direct-node deployment supplies both complete `tokenEndpoint` and `logoutEndpoint` URLs and may add the complete `userEndpoint` and `departmentTreeEndpoint` pair. Complete pairs take precedence over `baseURL`, so changing deployment topology requires configuration only.
+Configuration requires `clientId` and one UMS authentication address form. A gateway deployment supplies `baseURL`; the provider derives token, logout, personnel-page, and root department-tree URLs under `/ums-service`. A direct-node deployment supplies both complete `tokenEndpoint` and `logoutEndpoint` URLs and may add the complete `userEndpoint` and `departmentTreeEndpoint` pair. Complete pairs take precedence over `baseURL`. Literal Config values take precedence over the launch-environment snapshot; omitted values resolve from `DSH_UMS_BASE_URL`, `DSH_UMS_TOKEN_ENDPOINT`, `DSH_UMS_LOGOUT_ENDPOINT`, `DSH_UMS_USER_ENDPOINT`, and `DSH_UMS_DEPARTMENT_TREE_ENDPOINT` respectively.
 
 Gateway:
 

@@ -8,6 +8,7 @@
     { "path": "../../credentials/credentials" },
     { "path": "../enterprise-auth" },
     { "path": "../enterprise-identity" },
+    { "path": "../../util/launch-environment" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]
 }
