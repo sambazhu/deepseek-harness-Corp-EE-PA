@@ -130,7 +130,7 @@ async listInstalled(principal: EnterprisePrincipal, assistantId: EmployeeAssista
 async mountRevision(agentCtx: Context, revisionId: EmployeeExtensionRevisionId, agentPreset: string): Promise<void>
 ```
 
-Source: [`packages/corp/employee-extension-market/src/index.ts:349`](../../packages/corp/employee-extension-market/src/index.ts)
+Source: [`packages/corp/employee-extension-market/src/index.ts:394`](../../packages/corp/employee-extension-market/src/index.ts)
 
 <a id="ctxemployeeextensionmarketweb--enterpriseextensionmarketweb"></a>
 
