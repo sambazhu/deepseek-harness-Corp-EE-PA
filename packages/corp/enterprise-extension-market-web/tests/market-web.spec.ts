@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import {
@@ -11,14 +11,21 @@ import {
   enterpriseIdentitySubject,
 } from '@deepseek-ai/dsh-enterprise-identity'
 import type { EmployeeAssistantRecord, EmployeeExtensionInstallation, EnterprisePrincipal } from '@deepseek-ai/dsh-enterprise-directory'
-import type { EnterpriseExtensionCatalogRecord, EnterpriseExtensionKind } from '@deepseek-ai/dsh-employee-extension-market'
+import EmployeeExtensionMarket, { type EnterpriseExtensionCatalogRecord, type EnterpriseExtensionKind } from '@deepseek-ai/dsh-employee-extension-market'
 import EnterpriseExtensionMarketWeb from '@deepseek-ai/dsh-enterprise-extension-market-web'
 import { renderEmployeeExtensionMarketPage } from '../src/page.ts'
 
 const contexts: Context[] = []
+const servers: Server[] = []
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve, reject) => {
+    server.close((error) => {
+      if (error === undefined) resolve()
+      else reject(error)
+    })
+  })))
 })
 
 const principal: EnterprisePrincipal = Object.freeze({
@@ -81,7 +88,15 @@ class FixtureDirectory extends Service {
   findEmployeeAssistant(employee: string, profile: string): Promise<EmployeeAssistantRecord | undefined> {
     return Promise.resolve(employee === principal.employeeId && profile === profileId ? this.assistant : undefined)
   }
+  getEmployeeAssistant(id: string): Promise<EmployeeAssistantRecord | undefined> {
+    return Promise.resolve(id === this.assistant?.id ? this.assistant : undefined)
+  }
 }
+
+class FixtureCredentials extends Service { constructor(ctx: Context) { super(ctx, 'credentials') } }
+class FixturePresets extends Service { constructor(ctx: Context) { super(ctx, 'agentPresets') } }
+class FixtureSkills extends Service { constructor(ctx: Context) { super(ctx, 'skills') } }
+class FixtureTools extends Service { constructor(ctx: Context) { super(ctx, 'tools') } }
 
 class FixtureMarket extends Service {
   readonly calls: string[] = []
@@ -119,6 +134,47 @@ async function application(): Promise<{ ctx: Context; baseURL: string; directory
     directory: ctx.get('enterpriseDirectory') as unknown as FixtureDirectory,
     market: ctx.get('employeeExtensionMarket') as unknown as FixtureMarket,
   }
+}
+
+async function realMarketApplication(): Promise<{ readonly baseURL: string; readonly longDescription: string }> {
+  const longDescription = '长'.repeat(1_782)
+  const skillDescription = 's'.repeat(696)
+  const catalog = createServer((request, response) => {
+    const records = request.url === '/api/v1/mcps?limit=1000'
+      ? [
+        { id: 'long-description', name: 'Long MCP', description: longDescription, server_url: 'https://mcp.example/long', is_active: true },
+        { id: 'empty-description', name: 'Empty MCP', description: '', server_url: 'https://mcp.example/empty', is_active: true },
+        { id: 'malformed-runtime', name: 'Malformed MCP', auth_type: 1, server_url: 'https://mcp.example/malformed', is_active: true },
+      ]
+      : request.url === '/api/v1/skills?limit=1000'
+        ? [{ id: 'catalog-length-description', name: 'Catalog Skill', description: skillDescription, body: '# Catalog Skill', is_active: true }]
+        : undefined
+    if (records === undefined) {
+      response.writeHead(404, { 'content-type': 'application/json' }).end('{}')
+      return
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(records))
+  })
+  servers.push(catalog)
+  await new Promise<void>((resolve, reject) => {
+    catalog.once('error', reject)
+    catalog.listen(0, '127.0.0.1', resolve)
+  })
+  const address = catalog.address()
+  if (address === null || typeof address === 'string') throw new Error('fixture catalog has no TCP address')
+
+  const ctx = new Context()
+  await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+  await ctx.plugin(FixtureSessions)
+  await ctx.plugin(FixtureDirectory)
+  await ctx.plugin(FixtureCredentials)
+  await ctx.plugin(FixturePresets)
+  await ctx.plugin(FixtureSkills)
+  await ctx.plugin(FixtureTools)
+  await ctx.plugin(EmployeeExtensionMarket, { baseURL: `http://127.0.0.1:${String(address.port)}` })
+  await ctx.plugin(EnterpriseExtensionMarketWeb, { assistantProfileId: profileId })
+  contexts.push(ctx)
+  return { baseURL: `http://127.0.0.1:${String(ctx.webServer.port)}`, longDescription }
 }
 
 function post(body: URLSearchParams): RequestInit {
@@ -172,6 +228,20 @@ describe('employee extension market Web flow', () => {
     const head = await fetch(`${baseURL}/corp/extensions`, { method: 'HEAD', headers: { cookie: 'fixture=session' } })
     expect(head.status).toBe(200)
     expect(await head.text()).toBe('')
+  })
+
+  it('keeps the real market page available for deployed descriptions and one malformed row', async () => {
+    const { baseURL, longDescription } = await realMarketApplication()
+    const response = await fetch(`${baseURL}/corp/extensions`, { headers: { cookie: 'fixture=session' } })
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    expect(body).toContain('Long MCP')
+    expect(body).toContain(longDescription)
+    expect(body).toContain('Empty MCP')
+    expect(body).toContain('Catalog Skill')
+    expect(body).toContain('Malformed MCP')
+    expect(body).toContain('This catalog record is malformed and cannot be installed.')
+    expect(body).not.toContain('企业扩展市场暂时不可用。')
   })
 
   it('routes install and remove using only the authenticated assignment and opaque ids', async () => {

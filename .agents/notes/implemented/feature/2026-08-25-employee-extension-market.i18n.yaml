@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-25-employee-extension-market.md
-2026-08-25-employee-extension-market.md: c70943984ac662c1cb30b5e3b40df0311f1387d4
-2026-08-25-employee-extension-market.zh.md: 64082198feea187c53957d05f20e024e6cde526d
+2026-08-25-employee-extension-market.md: 7f17cd3fb7171f7d4853b7224f8995f33c6c236c
+2026-08-25-employee-extension-market.zh.md: c2ce8b770bae644b167334b27775461e0a984374

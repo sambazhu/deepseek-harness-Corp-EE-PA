@@ -16,13 +16,13 @@ provider 只读取企业准入的本地 `/api/v1/mcps` 与 `/api/v1/skills` 清�
 
 ## 服务 API
 
-- `listCatalog(kind)` 返回本地全部记录的员工可见元数据；inactive 或不兼容记录也会返回，并携带明确原因。
+- `listCatalog(kind)` 返回本地每条身份可识别记录的员工可见元数据；inactive 或不兼容记录也会返回，并携带明确原因。空白可选展示文本会被省略；身份有效但其余字段损坏的记录仍以不可安装状态显示，缺少可用身份的记录会被跳过，并在不记录字段值的前提下输出日志。
 - `install(principal, input)` 校验助理所有权，重新读取目录记录，再原子发布一份完整替换修订。重复安装同一类别和目录 id 会保留安装 id，并快照当前目录版本。
 - `remove(principal, input)` 发布不含指定安装项的新修订。早期修订继续保留，供既有 Session 恢复。
 - `listInstalled(principal, assistantId)` 只返回已认证员工本人的当前不可变快照。
 - `mountRevision(agentCtx, revisionId, agentPreset)` 在尚未发布的 Agent 与常驻 preset 之间组合所有权记录的 revision。同一 revision 的存活 Agent 共享 Skill/MCP 注册；最后一个 Agent 释放时会关闭该层及其 MCP 连接。
 
-SQLite 目录对助理当前修订执行 compare-and-swap；并发写不会静默覆盖。目录不可用或响应损坏会在修订发布前失败，因此当前安装集合保持不变。
+SQLite 目录对助理当前修订执行 compare-and-swap；并发写不会静默覆盖。安装操作会重新读取并严格校验一条详情记录；目录不可用或详情损坏会在修订发布前失败，因此当前安装集合保持不变。
 
 ## 兼容性
 

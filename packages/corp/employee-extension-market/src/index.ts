@@ -178,6 +178,7 @@ function requiredText(value: unknown, field: string, maxLength = CATALOG_TEXT_MA
 
 function optionalText(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null) return undefined
+  if (typeof value === 'string' && value.trim().length === 0) return undefined
   return requiredText(value, field)
 }
 
@@ -272,6 +273,50 @@ function catalogRecord(detail: CatalogDetail): EnterpriseExtensionCatalogRecord 
     tags: detail.tags,
     active: detail.active,
     compatibility: compatibility(detail),
+  })
+}
+
+function toleratedText(value: unknown, field: string, maxLength = CATALOG_TEXT_MAX): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string' && value.trim().length === 0) return undefined
+  try {
+    return requiredText(value, field, maxLength)
+  } catch (_error: unknown) {
+    return undefined
+  }
+}
+
+function malformedCatalogRecord(kind: EnterpriseExtensionKind, value: unknown): EnterpriseExtensionCatalogRecord | undefined {
+  let source: Record<string, unknown>
+  try {
+    source = recordObject(value, `${kind} catalog record`)
+  } catch (_error: unknown) {
+    return undefined
+  }
+  const id = toleratedText(source.id, 'catalog id', 512)
+  const name = toleratedText(source.name, 'catalog name', 200)
+  if (id === undefined || name === undefined) return undefined
+  const version = toleratedText(source.version, 'catalog version', 100) ?? 'unknown'
+  const description = toleratedText(source.description, 'catalog description')
+  const category = toleratedText(source.category, 'catalog category')
+  const subcategory = toleratedText(source.subcategory, 'catalog subcategory')
+  const tags = Array.isArray(source.tags)
+    ? source.tags.flatMap((entry, index) => {
+      const tag = toleratedText(entry, `catalog tags[${String(index)}]`, 200)
+      return tag === undefined ? [] : [tag]
+    })
+    : []
+  return Object.freeze({
+    kind,
+    id: enterpriseExtensionCatalogId(id),
+    name,
+    version,
+    ...(description === undefined ? {} : { description }),
+    ...(category === undefined ? {} : { category }),
+    ...(subcategory === undefined ? {} : { subcategory }),
+    tags: Object.freeze(tags),
+    active: source.is_active !== false,
+    compatibility: Object.freeze({ compatible: false, reason: 'This catalog record is malformed and cannot be installed.' }),
   })
 }
 
@@ -412,11 +457,19 @@ export class EmployeeExtensionMarket extends Service {
   async listCatalog(kind: EnterpriseExtensionKind): Promise<EnterpriseExtensionCatalogRecord[]> {
     const value = await this.request(`api/v1/${kind === 'mcp' ? 'mcps' : 'skills'}?limit=1000`)
     if (!Array.isArray(value)) throw new EmployeeExtensionMarketError('catalog-unavailable', 'enterprise extension market list response must be an array')
-    try {
-      return value.map(entry => catalogRecord(parseDetail(kind, entry)))
-    } catch (error: unknown) {
-      throw new EmployeeExtensionMarketError('catalog-unavailable', 'enterprise extension market returned an invalid list record', { cause: error })
+    const records: EnterpriseExtensionCatalogRecord[] = []
+    for (const [index, entry] of value.entries()) {
+      try {
+        records.push(catalogRecord(parseDetail(kind, entry)))
+      } catch (_error: unknown) {
+        const fallback = malformedCatalogRecord(kind, entry)
+        this.ctx.logger.warn(
+          `enterprise extension market contained invalid ${kind} catalog runtime fields at list index ${String(index)}`,
+        )
+        if (fallback !== undefined) records.push(fallback)
+      }
     }
+    return records
   }
 
   /**

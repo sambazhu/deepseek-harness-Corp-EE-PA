@@ -16,13 +16,13 @@ The provider reads only the approved local `/api/v1/mcps` and `/api/v1/skills` c
 
 ## Service API
 
-- `listCatalog(kind)` returns employee-visible metadata for every local record, including inactive or incompatible records with an exact reason.
+- `listCatalog(kind)` returns employee-visible metadata for every identifiable local record, including inactive or incompatible records with an exact reason. Blank optional presentation text is omitted; a record with valid identity but malformed remaining fields stays visible as non-installable, while a record without usable identity is skipped and logged without field values.
 - `install(principal, input)` verifies assistant ownership, re-reads the selected record, and atomically publishes a complete replacement revision. Reinstalling the same kind and catalog id preserves its installation id and snapshots the current catalog version.
 - `remove(principal, input)` publishes a revision without the selected installation. Earlier revisions remain readable for existing Session recovery.
 - `listInstalled(principal, assistantId)` returns only the authenticated employee's current immutable snapshot.
 - `mountRevision(agentCtx, revisionId, agentPreset)` composes the recorded revision between an unpublished Agent and its standing preset. Live Agents on one revision share its Skill/MCP registrations; the last Agent disposal closes that layer and its MCP connections.
 
-The SQLite directory uses compare-and-swap against the assignment's current revision. Concurrent writes never silently replace each other. A catalog outage or malformed response fails before revision publication, so the existing installation set remains selected.
+The SQLite directory uses compare-and-swap against the assignment's current revision. Concurrent writes never silently replace each other. Installation re-reads and strictly validates one detail record; a catalog outage or malformed detail fails before revision publication, so the existing installation set remains selected.
 
 ## Compatibility
 

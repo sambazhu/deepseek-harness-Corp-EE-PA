@@ -284,41 +284,78 @@ describe('employee extension market', () => {
     expectIncompatible(skillRecords, 'oversize', '1048576')
   })
 
-  it('applies catalog defaults and rejects malformed boundary records', async () => {
+  it('applies defaults, accepts deployed description forms, and contains malformed list records', async () => {
     const minimalMcp = { id: 'minimal', name: 'Minimal', server_url: 'https://mcp.example/service', is_active: true }
     const minimalSkill = { id: 'minimal', name: 'Minimal', body: '# Minimal', is_active: true, references: null, scripts: null }
+    const longDescription = '长'.repeat(1_782)
     const valid = await runtime({
-      '/api/v1/mcps?limit=1000': [minimalMcp],
-      '/api/v1/skills?limit=1000': [minimalSkill],
+      '/api/v1/mcps?limit=1000': [
+        minimalMcp,
+        mcp('long-description', { description: longDescription }),
+        mcp('empty-description', { description: '' }),
+      ],
+      '/api/v1/skills?limit=1000': [minimalSkill, skill('catalog-length-description', { description: 's'.repeat(696) })],
     })
-    await expect(valid.ctx.employeeExtensionMarket.listCatalog('mcp')).resolves.toEqual([
+    const deployedMcp = await valid.ctx.employeeExtensionMarket.listCatalog('mcp')
+    expect(deployedMcp).toHaveLength(3)
+    expect(deployedMcp).toEqual([
       expect.objectContaining({ version: '1.0.0', tags: [], compatibility: { compatible: true } }),
+      expect.objectContaining({ description: longDescription, compatibility: { compatible: true } }),
+      expect.objectContaining({ compatibility: { compatible: true } }),
     ])
+    expect(deployedMcp[2]).not.toHaveProperty('description')
     await expect(valid.ctx.employeeExtensionMarket.listCatalog('skill')).resolves.toEqual([
       expect.objectContaining({ version: '1.0.0', tags: [], compatibility: { compatible: true } }),
+      expect.objectContaining({ description: 's'.repeat(696), compatibility: { compatible: true } }),
     ])
 
-    const malformed: Array<{ readonly kind: 'mcp' | 'skill'; readonly value: unknown }> = [
-      { kind: 'mcp', value: null },
-      { kind: 'mcp', value: [] },
-      { kind: 'mcp', value: { ...mcp('bad-active'), is_active: 'yes' } },
-      { kind: 'mcp', value: { ...mcp('bad-type'), name: 1 } },
-      { kind: 'mcp', value: { ...mcp('bad-empty'), name: '' } },
-      { kind: 'mcp', value: { ...mcp('bad-long'), name: 'x'.repeat(201) } },
-      { kind: 'mcp', value: { ...mcp('bad-trim'), name: ' spaced ' } },
-      { kind: 'mcp', value: { ...mcp('bad-line'), name: 'line\nbreak' } },
-      { kind: 'mcp', value: { ...mcp('bad-description'), description: 1 } },
-      { kind: 'mcp', value: { ...mcp('bad-tags'), tags: 'internal' } },
-      { kind: 'mcp', value: { ...mcp('bad-tag'), tags: [1] } },
-      { kind: 'skill', value: { ...skill('bad-body'), body: 1 } },
-      { kind: 'skill', value: { ...skill('bad-reference'), references: [null] } },
+    const malformed: Array<{ readonly kind: 'mcp' | 'skill'; readonly value: unknown; readonly visible: boolean }> = [
+      { kind: 'mcp', value: null, visible: false },
+      { kind: 'mcp', value: [], visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-active'), is_active: 'yes' }, visible: true },
+      { kind: 'mcp', value: { ...mcp('bad-type'), name: 1 }, visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-empty'), name: '' }, visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-long'), name: 'x'.repeat(201) }, visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-trim'), name: ' spaced ' }, visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-line'), name: 'line\nbreak' }, visible: false },
+      { kind: 'mcp', value: { ...mcp('bad-description'), description: 1 }, visible: true },
+      { kind: 'mcp', value: { ...mcp('bad-tags'), tags: 'internal' }, visible: true },
+      { kind: 'mcp', value: { ...mcp('bad-tag'), tags: [1] }, visible: true },
+      { kind: 'skill', value: { ...skill('bad-body'), body: 1 }, visible: true },
+      { kind: 'skill', value: { ...skill('bad-reference'), references: [null] }, visible: true },
     ]
     for (const [index, entry] of malformed.entries()) {
       const path = `/api/v1/${entry.kind === 'mcp' ? 'mcps' : 'skills'}?limit=1000`
       const candidate = await runtime({ [path]: [entry.value] })
-      await expect(candidate.ctx.employeeExtensionMarket.listCatalog(entry.kind), `malformed catalog case ${String(index)}`)
-        .rejects.toMatchObject({ code: 'catalog-unavailable' })
+      const records = await candidate.ctx.employeeExtensionMarket.listCatalog(entry.kind)
+      expect(records, `malformed catalog case ${String(index)}`).toHaveLength(entry.visible ? 1 : 0)
+      if (records.length > 0) {
+        expect(records[0]?.compatibility).toEqual({
+          compatible: false,
+          reason: 'This catalog record is malformed and cannot be installed.',
+        })
+      }
     }
+
+    const partial = await runtime({
+      '/api/v1/mcps?limit=1000': [
+        mcp('before'),
+        null,
+        { ...mcp('blocked'), auth_type: 1, category: 'Data', subcategory: 'Search', tags: ['internal', 1] },
+        mcp('after'),
+      ],
+    })
+    await expect(partial.ctx.employeeExtensionMarket.listCatalog('mcp')).resolves.toEqual([
+      expect.objectContaining({ id: 'before', compatibility: { compatible: true } }),
+      expect.objectContaining({
+        id: 'blocked',
+        category: 'Data',
+        subcategory: 'Search',
+        tags: ['internal'],
+        compatibility: { compatible: false, reason: 'This catalog record is malformed and cannot be installed.' },
+      }),
+      expect.objectContaining({ id: 'after', compatibility: { compatible: true } }),
+    ])
   })
 
   it('classifies invalid MCP endpoints without exposing them to installation', async () => {
@@ -340,7 +377,7 @@ describe('employee extension market', () => {
       '/api/v1/mcps/approved-mcp': mcp(mcpId),
       '/api/v1/skills/approved-skill': skill(skillId),
       '/api/v1/skills/no-description': {
-        id: 'no-description', name: 'No Description', body: '# No description', is_active: true,
+        id: 'no-description', name: 'No Description', description: '', body: '# No description', is_active: true,
       },
     }
     const { ctx, principal, assistant } = await runtime(records)
@@ -416,7 +453,6 @@ describe('employee extension market', () => {
       { response: raw('{'), operation: 'list', code: 'catalog-unavailable' },
       { response: raw(Buffer.from([0xff])), operation: 'list', code: 'catalog-unavailable' },
       { response: {}, operation: 'list', code: 'catalog-unavailable' },
-      { response: [null], operation: 'list', code: 'catalog-unavailable' },
       { response: raw('', { status: 204 }), operation: 'list', code: 'catalog-unavailable' },
       { response: { ...mcp('invalid-detail'), name: 1 }, operation: 'detail', code: 'catalog-unavailable' },
     ]

@@ -14,6 +14,8 @@ Status: implemented
 
 `@deepseek-ai/dsh-employee-extension-market` 只读取部署配置的本地 `/api/v1/mcps` 与 `/api/v1/skills` 清单。员工请求只包含本人助理 ID、类别和市场条目 ID。服务会重新读取条目并快照所有被接受的运行字段；浏览器请求绝不提供端点、传输类型、Skill 正文、可执行文件、参数或文件系统路径。市场不可用、条目停用、响应损坏或运行时不支持都会在持久状态改变前失败。
 
+目录列表把空白可选展示文本视为缺省。ID 和名称有效的损坏列表记录仍会以不兼容状态显示；缺少可用身份的记录会被跳过，并输出不含字段值的警告，因此一条坏数据不会移除无关的可安装条目。安装和升级始终重新读取并严格校验所选详情，列表容错不会把损坏的运行字段写入不可变 revision。
+
 `@deepseek-ai/dsh-enterprise-extension-market-web` 提供经过认证的 `/corp/extensions` 页面。它根据管理员指定的助理 Profile 解析员工分配，只呈现展示元数据与兼容性，并只提交不透明市场 ID 或安装 ID。HTML 中没有 MCP 端点、请求头、凭据值、Skill 正文或可执行数据。标准企业 Web shell 链接该页面，市场 provider 从不可变启动环境快照解析 `DSH_CORP_EXTENSION_MARKET_BASE_URL`。
 
 目录 SQLite schema 版本 5 在 `employee_extension_revisions` 与有序 `employee_extension_installations` 中存储完整不可变快照。发布时对 `employee_assistants.extension_revision_id` 执行 compare-and-swap；并发安装、升级或卸载不会静默覆盖另一项结果。升级保留安装 ID，但快照重新读取的市场版本。Session 预留会把所选 revision ID 复制到 `session_ownership`，因此已有 Web 或企微 Session 在冷恢复后仍保持原组合，后续 Session 才接收新 revision。
